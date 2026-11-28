@@ -48,3 +48,11 @@
 - এখনো বাকি: `2.json` generate (KSP/CI), এবং `MigrationTestHelper` দিয়ে সত্যিকারের v1 → v2 migration instrumentation test।
 
 **Status: SOURCE FIXED — NOT COMPILED / NOT TESTED / NOT DEVICE-VERIFIED.**
+
+## CI ও instrumented ফলাফল (২৮ নভেম্বর ২০২৬)
+
+- CI: clean। KSP-জেনারেটেড `2.json` (version 2, ৩৬ entity) এখন সোর্সে আছে; এতে index নাম `index_type_cq_stimulus_category_links_category_id_stimulus_id`, যা migration সংশোধনের সাথে মেলে।
+- Instrumented: ১১৮ টেস্টের ১টি ফেল — `RoomRuntimeTest.installedObjectsMatchInstaller` (expected 35, actual 36)। কারণ: টেস্ট পুরোনো ৩৫ টেবিল ধরে ছিল; Step 3-এ ৩৬তম টেবিল যোগ হয়েছে, তাই ৩৬ সঠিক।
+- সংশোধন: assertion `36L` করা হয়েছে; production code অপরিবর্তিত। সংশোধনের পর আবার চালানো হয়নি।
+
+**Status: CI CLEAN — INSTRUMENTED 117/118 → TEST FIXED, RERUN PENDING — NOT DEVICE-VERIFIED.**

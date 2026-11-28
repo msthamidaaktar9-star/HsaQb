@@ -1,3 +1,11 @@
+QUESTIONBANK — STEP 3 CI / INSTRUMENTED RESULT + TEST FIX (28 Nov 2026)
+- CI report: clean (unit tests pass, including MigrationIndexNameTest and RoomSchemaParityTest). KSP generated app/schemas/.../2.json (version 2, 36 entities); now committed in this source. It confirms the Room index name index_type_cq_stimulus_category_links_category_id_stimulus_id used by the migration fix.
+- Instrumented report: 118 tests on emulator-5554 (Android 14), 1 failure: RoomRuntimeTest.installedObjectsMatchInstaller (expected 35 but was 36). Cause: the test still asserted 35 ordinary tables; Step 3 added type_cq_stimulus_category_links, so 36 is correct.
+- Fix: assertion changed to 36L. No production code changed in this step.
+- Not yet re-run after the fix. Still open: MigrationTestHelper v1->v2 instrumentation test; phone checks.
+
+---
+
 QUESTIONBANK — STEP 3 MIGRATION INDEX-NAME FIX (28 Nov 2026)
 SOURCE EDIT ONLY — NOT COMPILED / NOT TESTED / NOT DEVICE-VERIFIED
 - Bug found in review: MIGRATION_1_2 and database/migrations/1_to_2_stimulus_category_links.sql created index idx_type_cq_stimulus_category_links_category, but the Room entity declares an unnamed index, so Room expects index_type_cq_stimulus_category_links_category_id_stimulus_id. Room's post-migration validation would fail on upgrade from a v1 database ("Migration didn't properly handle").
