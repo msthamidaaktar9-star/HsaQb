@@ -160,7 +160,7 @@ class QuestionSearchTest {
     }
 
     @Test
-    fun resultsAreOldestFirstAndNewQuestionsAreFoundAtOnce() = runBlocking {
+    fun resultsFollowCreationOrderAndNewQuestionsAreFoundAtOnce() = runBlocking {
         save(topicId, "", Triple(CqLabel.KA, "আলো এক", ""))
         save(topicId, "", Triple(CqLabel.KA, "আলো দুই", ""))
         assertEquals(listOf("আলো এক", "আলো দুই"), texts(found("আলো")))

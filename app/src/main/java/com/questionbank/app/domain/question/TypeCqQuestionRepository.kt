@@ -11,9 +11,6 @@ import kotlinx.coroutines.flow.Flow
  */
 interface TypeCqQuestionRepository {
     fun observeTopicName(topicId: String): Flow<String?>
-
-    /** Subject, chapter and topic names of [topicId] for the breadcrumb; null while unknown / when the topic is gone. */
-    fun observeTopicPath(topicId: String): Flow<TopicPath?>
     fun observeGroups(topicId: String): Flow<List<SavedGroup>>
 
     suspend fun saveGroup(input: QuestionGroupInput): SaveResult

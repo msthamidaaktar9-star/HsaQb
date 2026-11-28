@@ -1,9 +1,19 @@
-TYPE CQ WINDOW - STEP 1 (28 Nov 2026) - SOURCE EDIT ONLY, NOT COMPILED / NOT DEVICE-TESTED
-- Version 0.2.46-typecq-step1 (code 51). Details: CHANGES_TYPECQ_STEP1.txt.
-- A3 "+QA" button; A4 new cards at the bottom (ORDER BY sort_order ASC); A2 selected/total CARD count row; A1 breadcrumb subject > chapter > topic (shared ui/components/Breadcrumb.kt); E4 small gap; E3 header 44 dp and compact bottom bar 54 dp (all screens).
-- No Room entity / schema / canonical SQL change (one new read-only @Query: observeTopicPath).
-- Old sort / select all / delete selected controls are kept as a TEMPORARY compact row until Step 4.
-- Tests changed: QuestionListLogicTest (unit); instrumented tests that assumed "newest first" now assume "oldest first" (QuestionEditTest, QuestionEditDraftTest, QuestionRatingTest, QuestionBoardTest, QuestionSearchTest, TypeCqQuestionRepositoryTest). None were run here.
+QUESTION CARD DESIGN + PAPER-CATEGORY METADATA — SECOND RECHECK (28 Nov 2026)
+SOURCE EDIT ONLY — NOT COMPILED / NOT DEVICE-TESTED
+- Ribbon label is owner-approved “প্রশ্ন ১”, “প্রশ্ন ২”…; Type CQ displays the five-star Bengali rating name. Chapter CQ keeps its existing “৩★” rating text.
+- One Type CQ metadata band displays paper_categories.name chips on the left and existing board/year chips on the right. One chip per category, ordered by the latest question-to-paper link timestamp; category chips scroll on one line and show a thin indicator only when overflowing.
+- Recheck found a live-update bug: the initial category query was only loaded when question rows changed. Fixed observeGroups by combining the question/image/solution enrichment flow with a topic-scoped Room-observable paper-usage query. Paper link additions/removals and paper-category renames now invalidate the metadata flow. Metadata-only emissions update only PaperUsage chips; they do not reload every card's solution parts or stimulus images.
+- Added Android Room integration test paperCategoryMetadataRefreshesWhenPaperLinksAndCategoryNamesChange. It verifies initial empty metadata, a new question-to-paper link, a category rename and removal of the question-to-paper link. Test is added but NOT run because Gradle could not start.
+- Card body recheck: one subtle divider appears above the sub-question section (not between every sub-question), matching legacy Collection; missing stimulus-image placeholders use a medium 96dp framed area. Full-width image decoding remains aspect-ratio-preserving and uncropped. Standalone-question board tags appear only in the top metadata band; stimulus-group sub-question tags remain beside their solution controls, without duplication.
+- Existing B4 board chips use one compact “DHA ২৬” chip per board/year, newest year first, catalog ordering within a year and RTL right-aligned FlowRow. Chapter CQ uses the same compact TagChipRow as required by Q10; its question order and paper-title metadata query/display are unchanged.
+- Existing rating calculation, question/stimulus/solution/reference data, question editor, menu actions, global search behavior and backup format are unchanged. B2 stimulus-category dropdown/linking, concepts and filter/clipboard work remain out of scope.
+- No Room entity/table/column, schema version, migration, canonical SQL, DB version, backup format or app-version change.
+- SQLite schema install and the topic-scoped B3 query were executed against representative Type CQ data. Adding a paper-question link returned its category; renaming the category returned the updated name. EXPLAIN uses the Type CQ topic and paper-item question indexes; PRAGMA foreign_key_check returned no violations.
+- Gradle compile was attempted but stopped before Kotlin compilation: Gradle 8.14.3 was unavailable locally and the wrapper could not resolve services.gradle.org (UnknownHostException). No Kotlin/KSP/Room compile, unit/instrumented tests, APK build, emulator or phone UI test was completed. Status: NOT COMPILED / NOT VERIFIED.
+- Manual checks remain: short-width header, very long Bengali category names, many category/board chips, RTL wrap, Light/Dark appearance, first-question section-top divider, solution panel and large-image scroll/memory.
+- Hit-target note: checkbox and kebab clickable boxes are 44×36dp (visible checkbox square 20dp); legacy React used 44×44px. The 36dp ribbon height leaves a 44dp vertical target unresolved; verify on device and increase ribbon height only if the owner prioritizes the full 44dp target.
+- Files changed for the card feature/recheck: TypeCqQuestionDao.kt, TypeCqQuestionRepositoryImpl.kt, QuestionModels.kt, QuestionCard.kt, EditorImageAttachments.kt, QuestionListLogic.kt, Theme.kt, QuestionListLogicTest.kt, TypeCqQuestionRepositoryTest.kt; new PaperUsageRulesTest.kt and CHANGELOG_QUESTION_CARD_DESIGN_BN.md.
+
 
 SETTINGS PAGE + READING-TEXT SPACING (22 Nov 2026) - SOURCE EDIT ONLY, NOT COMPILED / NOT DEVICE-TESTED
 - Profile tab has a new "Settings" card with a button opening a new Settings page (route profile/settings). The old "text size" card was MOVED there (same behaviour, 12-28, default 16, body text only).

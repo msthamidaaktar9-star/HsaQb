@@ -15,11 +15,17 @@ import com.questionbank.app.data.repository.TypeCqQuestionRepositoryImpl
 import com.questionbank.app.domain.hierarchy.AddResult
 import com.questionbank.app.domain.question.CqLabel
 import com.questionbank.app.domain.question.DraftText
+import com.questionbank.app.domain.question.GroupEditInput
 import com.questionbank.app.domain.question.QuestionGroupInput
 import com.questionbank.app.domain.question.SaveResult
 import com.questionbank.app.domain.question.SubQuestionInput
+import com.questionbank.app.domain.question.UpdateResult
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -94,6 +100,75 @@ class TypeCqQuestionRepositoryTest {
     }
 
     @Test
+    fun paperCategoryMetadataRefreshesWhenPaperLinksAndCategoryNamesChange() = runBlocking {
+        val saved = repo.saveGroup(group("", Triple(CqLabel.KA, "প্রশ্নপত্রে ব্যবহৃত প্রশ্ন", "")))
+        assertTrue(saved is SaveResult.Saved)
+        val questionId = (saved as SaveResult.Saved).questionIds.single()
+
+        val updates = Channel<List<com.questionbank.app.domain.question.SavedGroup>>(Channel.UNLIMITED)
+        val observer = launch { repo.observeGroups(topicId).collect { updates.send(it) } }
+        try {
+            val initial = withTimeout(5_000) { updates.receive() }
+            assertTrue(initial.single().paperUsages.isEmpty())
+
+            db.useWriterConnection { connection ->
+                connection.exec(
+                    "INSERT INTO paper_categories(paper_category_id, name, description, color, icon, sort_order, is_system, created_at, updated_at) VALUES(?, ?, '', '', '', 0, 0, 1, 1)",
+                    "paper-category-test", "প্রথম ক্যাটাগরি",
+                )
+                connection.exec(
+                    "INSERT INTO papers(paper_id, paper_category_id, short_name, title, subject_line, duration_text, total_marks, note_text, sort_order, created_at, updated_at) VALUES(?, ?, ?, ?, '', '', NULL, '', 0, 1, 1)",
+                    "paper-test", "paper-category-test", "টেস্ট", "টেস্ট প্রশ্নপত্র",
+                )
+                connection.exec(
+                    "INSERT INTO paper_question_items(item_id, paper_id, section_id, type_cq_question_id, chapter_cq_question_id, snapshot_json, sort_order, marks_override, created_at) VALUES(?, ?, NULL, ?, NULL, '{}', 0, NULL, 10)",
+                    "paper-item-test", "paper-test", questionId,
+                )
+            }
+
+            suspend fun nextWithCategoryName(name: String): List<com.questionbank.app.domain.question.SavedGroup> =
+                withTimeout(5_000) {
+                    var result: List<com.questionbank.app.domain.question.SavedGroup>? = null
+                    while (result == null) {
+                        val next = updates.receive()
+                        if (next.singleOrNull()?.paperUsages?.any { it.categoryName == name } == true) {
+                            result = next
+                        }
+                    }
+                    result!!
+                }
+
+            val linked = nextWithCategoryName("প্রথম ক্যাটাগরি")
+            assertEquals(listOf("paper-category-test"), linked.single().paperUsages.map { it.categoryId })
+
+            db.useWriterConnection { connection ->
+                connection.exec(
+                    "UPDATE paper_categories SET name = ?, updated_at = ? WHERE paper_category_id = ?",
+                    "পরিবর্তিত ক্যাটাগরি", 2L, "paper-category-test",
+                )
+            }
+
+            val renamed = nextWithCategoryName("পরিবর্তিত ক্যাটাগরি")
+            assertEquals("পরিবর্তিত ক্যাটাগরি", renamed.single().paperUsages.single().categoryName)
+
+            db.useWriterConnection { connection ->
+                connection.exec("DELETE FROM paper_question_items WHERE item_id = ?", "paper-item-test")
+            }
+            val unlinked = withTimeout(5_000) {
+                var result: List<com.questionbank.app.domain.question.SavedGroup>? = null
+                while (result == null) {
+                    val next = updates.receive()
+                    if (next.singleOrNull()?.paperUsages?.isEmpty() == true) result = next
+                }
+                result!!
+            }
+            assertTrue(unlinked.single().paperUsages.isEmpty())
+        } finally {
+            observer.cancel()
+        }
+    }
+
+    @Test
     fun questionWithoutStimulusIsItsOwnGroup() = runBlocking {
         val first = repo.saveGroup(group("", Triple(CqLabel.KHA, "একক প্রশ্ন", "")))
         assertTrue(first is SaveResult.Saved)
@@ -102,9 +177,38 @@ class TypeCqQuestionRepositoryTest {
         val groups = repo.observeGroups(topicId).first()
         assertEquals(2, groups.size)
         assertEquals("একক প্রশ্ন", groups[0].subQuestions[0].text) // oldest first
-        assertEquals("আরেকটি", groups[1].subQuestions[0].text) // a new card is added at the very bottom (Step 1 / A4)
-        assertEquals("", groups[1].stimulusText)
+        assertEquals("আরেকটি", groups[1].subQuestions[0].text)
+        assertEquals("", groups[0].stimulusText)
         assertEquals(0L, count("SELECT COUNT(*) FROM type_cq_stimuli"))
+    }
+
+    @Test
+    fun cardsStayInCreationOrderWhenAnOlderStimulusGetsALaterLabel() = runBlocking {
+        val first = repo.saveGroup(group("প্রথম উদ্দীপক", Triple(CqLabel.KA, "প্রথম ক", ""), Triple(CqLabel.KHA, "প্রথম খ", "")))
+        assertTrue(first is SaveResult.Saved)
+        val stimulusId = (first as SaveResult.Saved).stimulusId!!
+        repo.saveGroup(group("", Triple(CqLabel.KA, "পরে তৈরি একক প্রশ্ন", "")))
+
+        val before = repo.observeGroups(topicId).first()
+        assertEquals(listOf("প্রথম উদ্দীপক", ""), before.map { it.stimulusText })
+
+        val result = repo.updateGroup(
+            GroupEditInput(
+                topicId = topicId,
+                groupKey = "s-$stimulusId",
+                stimulusText = "প্রথম উদ্দীপক",
+                subQuestions = listOf(
+                    SubQuestionInput(CqLabel.KA, "প্রথম ক", ""),
+                    SubQuestionInput(CqLabel.KHA, "প্রথম খ", ""),
+                    SubQuestionInput(CqLabel.GHA, "পরে যোগ করা ঘ", ""),
+                ),
+            ),
+        )
+
+        assertEquals(UpdateResult.Updated, result)
+        val after = repo.observeGroups(topicId).first()
+        assertEquals(listOf("প্রথম উদ্দীপক", ""), after.map { it.stimulusText })
+        assertEquals(listOf(CqLabel.KA, CqLabel.KHA, CqLabel.GHA), after[0].subQuestions.map { it.label })
     }
 
     @Test

@@ -9,24 +9,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -48,17 +43,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.questionbank.app.domain.question.BoardItem
 import com.questionbank.app.domain.question.SavedGroup
 import com.questionbank.app.domain.question.QuestionGroupKey
-import com.questionbank.app.domain.question.QuestionCardRules
 import com.questionbank.app.ui.components.AppHeader
 import com.questionbank.app.ui.components.Breadcrumb
-import com.questionbank.app.ui.components.HEADER_HEIGHT
 import com.questionbank.app.ui.format.toBengali
 import com.questionbank.app.ui.format.toBengaliDigits
 import com.questionbank.app.ui.theme.HeaderDark
@@ -81,12 +73,9 @@ fun QuestionListScreen(
     onEdit: (SavedGroup) -> Unit,
     onDelete: (SavedGroup) -> Unit,
     onCopy: (SavedGroup) -> Unit,
-    onBulkDelete: (List<String>) -> Unit,
-    onView: (SavedGroup) -> Unit,
     imagePipeline: ImagePipeline,
     onBack: () -> Unit,
-    /** Step 1 / A1: a tap on breadcrumb part [index] (0 = subject, 1 = chapter); the last part (the topic) is never tappable. */
-    onCrumbClick: (Int) -> Unit = {},
+    onCrumbClick: (Int) -> Unit,
 ) {
     val groups by viewModel.groups.collectAsState()
     val topicPath by viewModel.topicPath.collectAsState()
@@ -97,9 +86,6 @@ fun QuestionListScreen(
     val snackbar = remember { SnackbarHostState() }
     val deleteMessage = viewModel.deleteMessage
     var selectedKeys by remember { mutableStateOf(emptySet<String>()) }
-    var sortMode by remember { mutableStateOf("DEFAULT") }
-    var sortMenuOpen by remember { mutableStateOf(false) }
-    var pendingBulkDelete by remember { mutableStateOf<List<String>?>(null) }
 
     val searchOpen = viewModel.searchOpen
     val query = viewModel.query
@@ -137,14 +123,7 @@ fun QuestionListScreen(
         }
     }
 
-    if (pendingBulkDelete != null) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { pendingBulkDelete = null },
-        title = { Text("নির্বাচিত কার্ডগুলো মুছবেন?") },
-        text = { Text("${pendingBulkDelete!!.size.toBengali()} টি সম্পূর্ণ প্রশ্ন কার্ড এবং সেগুলোর সব sub-question মুছে যাবে। সার্চ বা ফিল্টারে আংশিক দেখা গেলেও সম্পূর্ণ কার্ড মুছবে। সংরক্ষিত প্রশ্নপত্রে ব্যবহৃত কোনো প্রশ্ন থাকলে পুরো delete batch বাতিল হবে।") },
-        confirmButton = { TextButton(onClick = { val keys = pendingBulkDelete.orEmpty(); pendingBulkDelete = null; selectedKeys = emptySet(); onBulkDelete(keys) }) { Text("সব মুছুন") } },
-        dismissButton = { TextButton(onClick = { pendingBulkDelete = null }) { Text("বাতিল") } },
-    )
-
+    val visibleGroups = if (showSearch) (searchState as? SearchUiState.Results)?.groups.orEmpty() else groups.orEmpty()
     Scaffold(
         topBar = {
             if (searchOpen) {
@@ -155,7 +134,6 @@ fun QuestionListScreen(
                 }
             } else {
                 AppHeader(
-                    // The whole path is in the breadcrumb below, so the title is short (A1).
                     title = "প্রশ্ন",
                     onBack = onBack,
                     actions = {
@@ -170,69 +148,40 @@ fun QuestionListScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             if (!searchOpen) {
-                // Step 1 / A3: small button with exactly "+QA"; same action as before (opens the new-question editor).
-                Surface(
+                SmallFloatingActionButton(
                     onClick = onAdd,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primary,
+                    containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shadowElevation = 6.dp,
-                ) {
-                    Text(
-                        "+QA",
-                        modifier = Modifier
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                            .semantics { contentDescription = "নতুন প্রশ্ন যোগ করুন" },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                ) { Text("+QA", fontSize = 14.sp) }
             }
         },
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             Column(Modifier.fillMaxSize()) {
-                val visibleGroups = if (showSearch) (searchState as? SearchUiState.Results)?.groups.orEmpty() else groups.orEmpty()
-                val sortedVisible = remember(visibleGroups, sortMode) { sortQuestionGroups(visibleGroups, sortMode) }
-                val toggleSelection: (String) -> Unit = { key -> selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key }
-
-                // Step 1 / A1: breadcrumb subject › chapter › topic. Shown once the names are loaded.
                 topicPath?.let { path ->
                     Breadcrumb(
-                        crumbs = listOf(path.subjectName, path.chapterName, path.topicName),
+                        crumbs = listOf(path.subject.name, path.chapter.name, path.topic.name),
                         onCrumbClick = onCrumbClick,
-                        verticalPadding = 1.dp, // E4: almost no gap to the count row
+                        verticalPadding = 1.dp,
+                        itemVerticalPadding = 0.dp,
                     )
                 }
-                // Step 1 / A2 + E4: left = selected cards, right = total cards (1 stimulus with ক খ গ ঘ = 1). Fixed, not scrolled away.
-                CountRow(
-                    selected = selectedText(selectedKeys.size),
-                    total = if (groups == null) "" else totalText(visible = sortedVisible.size, total = cardCount(groups.orEmpty()), filtered = showSearch),
-                )
-                // TEMPORARY (removed in Step 4): sort moves to the Filter panel (E2); select all / delete selected move to the ⋮ menu (D).
-                // Kept compact until then so that no existing function is lost between steps.
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val compact = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    TextButton(onClick = { sortMenuOpen = true }, contentPadding = compact, modifier = Modifier.height(32.dp)) {
-                        Text("সাজান: ${when (sortMode) { "RATING" -> "রেটিং"; "MARKS" -> "নম্বর"; "TYPE" -> "প্রশ্নের ধরন"; else -> "ডিফল্ট" }}", fontSize = 13.sp)
-                    }
-                    DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                        listOf("DEFAULT" to "ডিফল্ট ক্রম", "RATING" to "রেটিং বেশি আগে", "MARKS" to "মোট নম্বর বেশি আগে", "TYPE" to "প্রশ্নের ধরন").forEach { (key, label) ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = { sortMode = key; sortMenuOpen = false })
-                        }
-                    }
-                    TextButton(onClick = {
-                        val allKeys = groups.orEmpty().mapNotNull { QuestionGroupKey.of(it) }.toSet()
-                        selectedKeys = if (allKeys.isNotEmpty() && selectedKeys.containsAll(allKeys)) emptySet() else allKeys
-                    }, contentPadding = compact, modifier = Modifier.height(32.dp)) {
-                        Text(if (groups.orEmpty().isNotEmpty() && selectedKeys.containsAll(groups.orEmpty().mapNotNull { QuestionGroupKey.of(it) })) "সব নির্বাচন বাতিল" else "সব নির্বাচন", fontSize = 13.sp)
-                    }
-                    if (selectedKeys.isNotEmpty()) Button(onClick = { pendingBulkDelete = selectedKeys.toList() }, contentPadding = compact, modifier = Modifier.height(32.dp)) {
-                        Text("নির্বাচিত মুছুন", fontSize = 13.sp)
-                    }
+                val totalText = groups?.let(::totalLine) ?: "মোট: —"
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("নির্বাচিত: ${selectedKeys.size.toBengali()}", fontSize = 12.sp)
+                    Text(
+                        if (showSearch) "${foundLine(visibleGroups)} / $totalText" else totalText,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                if (showSearch) SearchBody(searchState, boardCatalog, onEdit, onDelete, onCopy, onView, selectedKeys, toggleSelection, sortedVisible, imagePipeline)
-                else ListBody(if (groups == null) null else sortedVisible, boardCatalog, onEdit, onDelete, onCopy, onView, selectedKeys, toggleSelection, imagePipeline)
+                val toggleSelection: (String) -> Unit = { key -> selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key }
+                if (showSearch) SearchBody(searchState, boardCatalog, onEdit, onDelete, onCopy, selectedKeys, toggleSelection, visibleGroups, imagePipeline)
+                else ListBody(groups, boardCatalog, onEdit, onDelete, onCopy, selectedKeys, toggleSelection, imagePipeline)
             }
         }
     }
@@ -241,7 +190,7 @@ fun QuestionListScreen(
 @Composable
 private fun ListBody(
     current: List<SavedGroup>?, boards: List<BoardItem>, onEdit: (SavedGroup) -> Unit, onDelete: (SavedGroup) -> Unit,
-    onCopy: (SavedGroup) -> Unit, onView: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit,
+    onCopy: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit,
     imagePipeline: ImagePipeline,
 ) {
     when {
@@ -249,36 +198,36 @@ private fun ListBody(
         current.isEmpty() -> Box(Modifier.fillMaxSize()) {
             Text("এই টপিকে এখনো কোনো প্রশ্ন নেই।", modifier = Modifier.align(Alignment.Center).padding(24.dp), style = MaterialTheme.typography.bodyLarge)
         }
-        else -> CardList(current, boards, onEdit, onDelete, onCopy, onView, selectedKeys, onToggle, imagePipeline)
+        else -> CardList(current, boards, onEdit, onDelete, onCopy, selectedKeys, onToggle, imagePipeline)
     }
 }
 
 @Composable
 private fun SearchBody(
     state: SearchUiState, boards: List<BoardItem>, onEdit: (SavedGroup) -> Unit, onDelete: (SavedGroup) -> Unit,
-    onCopy: (SavedGroup) -> Unit, onView: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit, sortedResults: List<SavedGroup>,
+    onCopy: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit, visibleResults: List<SavedGroup>,
     imagePipeline: ImagePipeline,
 ) {
     when (state) {
         SearchUiState.Idle -> Unit
         SearchUiState.NoTerms -> Message("খোঁজার জন্য অক্ষর বা সংখ্যা লিখুন।")
         is SearchUiState.Failed -> Message("খোঁজা যায়নি। আবার চেষ্টা করুন।", isError = true)
-        is SearchUiState.Results -> if (sortedResults.isEmpty()) Message("কোনো প্রশ্ন পাওয়া যায়নি.") else
-            CardList(sortedResults, boards, onEdit, onDelete, onCopy, onView, selectedKeys, onToggle, imagePipeline)
+        is SearchUiState.Results -> if (visibleResults.isEmpty()) Message("কোনো প্রশ্ন পাওয়া যায়নি.") else
+            CardList(visibleResults, boards, onEdit, onDelete, onCopy, selectedKeys, onToggle, imagePipeline)
     }
 }
 
 @Composable
 private fun CardList(
     groups: List<SavedGroup>, boards: List<BoardItem>, onEdit: (SavedGroup) -> Unit, onDelete: (SavedGroup) -> Unit,
-    onCopy: (SavedGroup) -> Unit, onView: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit,
+    onCopy: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit,
     imagePipeline: ImagePipeline,
 ) {
     val pageSize = 40
     var shown by remember(groups) { mutableStateOf(pageSize) }
     val page = groups.take(shown)
     LazyColumn(
-        modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(page, key = { _, group -> QuestionGroupKey.of(group) ?: group.subQuestions.first().id }) { index, group ->
@@ -293,7 +242,6 @@ private fun CardList(
                 onEdit = { onEdit(group) },
                 onDelete = { onDelete(group) },
                 onCopy = { onCopy(group) },
-                onView = { onView(group) },
             )
         }
         if (shown < groups.size) item(key = "load-more") {
@@ -301,26 +249,6 @@ private fun CardList(
                 Text("আরও ${minOf(pageSize, groups.size - shown).toBengali()} টি দেখুন")
             }
         }
-    }
-}
-
-private fun sortQuestionGroups(groups: List<SavedGroup>, mode: String): List<SavedGroup> = when (mode) {
-    "RATING" -> groups.sortedWith(compareByDescending<SavedGroup> { QuestionCardRules.rating(it) }.thenBy { it.stimulusId ?: it.subQuestions.firstOrNull()?.id.orEmpty() })
-    "MARKS" -> groups.sortedWith(compareByDescending<SavedGroup> { it.subQuestions.sumOf { q -> q.marks } }.thenBy { it.stimulusId ?: it.subQuestions.firstOrNull()?.id.orEmpty() })
-    "TYPE" -> groups.sortedWith(compareBy<SavedGroup> { it.subQuestions.firstOrNull()?.questionTypeId.orEmpty() }.thenBy { it.stimulusId ?: it.subQuestions.firstOrNull()?.id.orEmpty() })
-    else -> groups
-}
-
-/** The thin row under the breadcrumb: left "নির্বাচিত: X", right "মোট: Y" (Step 1 / A2, E4). */
-@Composable
-private fun CountRow(selected: String, total: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(selected, fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(total, fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -334,7 +262,7 @@ private fun SearchHeader(query: String, onQueryChange: (String) -> Unit, onClose
         Row(
             modifier = Modifier
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .height(HEADER_HEIGHT)
+                .height(56.dp)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

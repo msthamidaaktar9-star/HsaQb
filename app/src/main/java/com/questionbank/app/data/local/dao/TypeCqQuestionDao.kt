@@ -17,12 +17,23 @@ import com.questionbank.app.data.local.entity.TypeCqStimulusImagesEntity
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 
-/** Paper title metadata for a Type CQ or Chapter CQ source question. */
+/** Legacy paper title metadata for a Chapter CQ source question. */
 data class QuestionPaperUsageDb(
     @ColumnInfo(name = "question_id") val questionId: String,
     @ColumnInfo(name = "paper_id") val paperId: String,
     @ColumnInfo(name = "short_name") val shortName: String,
     @ColumnInfo(name = "title") val title: String,
+)
+
+/** Type CQ card metadata: the paper category and when this question was linked to that category's paper. */
+data class TypeCqPaperCategoryUsageDb(
+    @ColumnInfo(name = "question_id") val questionId: String,
+    @ColumnInfo(name = "paper_id") val paperId: String,
+    @ColumnInfo(name = "short_name") val shortName: String,
+    @ColumnInfo(name = "title") val title: String,
+    @ColumnInfo(name = "category_id") val categoryId: String,
+    @ColumnInfo(name = "category_name") val categoryName: String,
+    @ColumnInfo(name = "linked_at") val linkedAt: Long,
 )
 
 /** One question row joined with its stimulus text (null when the question has no stimulus). */
@@ -38,13 +49,6 @@ data class QuestionRowDb(
     @ColumnInfo(name = "stimulus_rating") val stimulusRating: Int?,
     @ColumnInfo(name = "question_type_id") val questionTypeId: String = "",
     @ColumnInfo(name = "reference_text") val referenceText: String? = null,
-)
-
-/** Subject, chapter and topic names of one topic, for the breadcrumb of the question list (Step 1 / A1). */
-data class TopicPathDb(
-    @ColumnInfo(name = "subject_name") val subjectName: String,
-    @ColumnInfo(name = "chapter_name") val chapterName: String,
-    @ColumnInfo(name = "topic_name") val topicName: String,
 )
 
 /** A stimulus of one topic with its text, for the plain-text part of the search. */
@@ -120,16 +124,12 @@ private const val QUESTION_SELECT_SQL =
         "q.question_type_id AS question_type_id, s.reference_text AS reference_text " +
         "FROM type_cq_questions q LEFT JOIN type_cq_stimuli s ON s.stimulus_id = q.stimulus_id "
 
-/**
- * Question rows of one topic with their stimulus, oldest first (Step 1 / A4: a new card appears at the very bottom). Shared by
- * the live list and the search. The repository groups the rows in the order of their first appearance, so a card is placed by
- * its LOWEST `sort_order`; rows added later to an old card (for example "ঘ") never move the card.
- */
+/** Question rows of one topic in creation order. The first (minimum sort_order) row fixes each card's list position. */
 private const val QUESTION_ROWS_SQL = QUESTION_SELECT_SQL + "WHERE q.topic_id = :topicId ORDER BY q.sort_order ASC, q.question_id"
 
 /** The rows of ONE card: all questions of a stimulus (v0.2.28). */
 private const val GROUP_BY_STIMULUS_SQL =
-    QUESTION_SELECT_SQL + "WHERE q.topic_id = :topicId AND q.stimulus_id = :stimulusId ORDER BY q.sort_order ASC, q.question_id"
+    QUESTION_SELECT_SQL + "WHERE q.topic_id = :topicId AND q.stimulus_id = :stimulusId ORDER BY q.sort_order DESC, q.question_id"
 
 /** The row of ONE single question without a stimulus (v0.2.28). */
 private const val GROUP_BY_SINGLE_SQL =
@@ -181,16 +181,6 @@ private suspend fun TypeCqQuestionDao.boardTagsMatch(
 abstract class TypeCqQuestionDao {
     @Query("SELECT name FROM type_cq_topics WHERE topic_id = :topicId")
     abstract fun observeTopicName(topicId: String): Flow<String?>
-
-    /** One row (subject, chapter, topic names) or null when the topic does not exist. */
-    @Query("""
-        SELECT sb.name AS subject_name, ch.name AS chapter_name, tp.name AS topic_name
-        FROM type_cq_topics tp
-        JOIN type_cq_chapters ch ON ch.chapter_id = tp.chapter_id
-        JOIN type_cq_subjects sb ON sb.subject_id = ch.subject_id
-        WHERE tp.topic_id = :topicId
-    """)
-    abstract fun observeTopicPath(topicId: String): Flow<TopicPathDb?>
 
 
     @Query("""
@@ -331,13 +321,36 @@ abstract class TypeCqQuestionDao {
     abstract suspend fun ownerOfPart(partId: String): String?
 
     @Query("""
-        SELECT DISTINCT pq.type_cq_question_id AS question_id, p.paper_id AS paper_id,
-               p.short_name AS short_name, p.title AS title
-        FROM paper_question_items pq JOIN papers p ON p.paper_id=pq.paper_id
+        SELECT pq.type_cq_question_id AS question_id, p.paper_id AS paper_id,
+               p.short_name AS short_name, p.title AS title,
+               pc.paper_category_id AS category_id, pc.name AS category_name,
+               MAX(pq.created_at) AS linked_at
+        FROM paper_question_items pq
+        JOIN papers p ON p.paper_id = pq.paper_id
+        JOIN paper_categories pc ON pc.paper_category_id = p.paper_category_id
         WHERE pq.type_cq_question_id IN (:ids)
-        ORDER BY p.short_name, p.title, p.paper_id
+        GROUP BY pq.type_cq_question_id, p.paper_id, p.short_name, p.title,
+                 pc.paper_category_id, pc.name
+        ORDER BY linked_at DESC, pc.paper_category_id, p.paper_id
     """)
-    abstract suspend fun paperUsagesForQuestions(ids: List<String>): List<QuestionPaperUsageDb>
+    abstract suspend fun paperUsagesForQuestions(ids: List<String>): List<TypeCqPaperCategoryUsageDb>
+
+    /** Type CQ paper-category metadata for every question in one topic; Room invalidates it on all joined-table changes. */
+    @Query("""
+        SELECT pq.type_cq_question_id AS question_id, p.paper_id AS paper_id,
+               p.short_name AS short_name, p.title AS title,
+               pc.paper_category_id AS category_id, pc.name AS category_name,
+               MAX(pq.created_at) AS linked_at
+        FROM paper_question_items pq
+        JOIN type_cq_questions q ON q.question_id = pq.type_cq_question_id
+        JOIN papers p ON p.paper_id = pq.paper_id
+        JOIN paper_categories pc ON pc.paper_category_id = p.paper_category_id
+        WHERE q.topic_id = :topicId
+        GROUP BY pq.type_cq_question_id, p.paper_id, p.short_name, p.title,
+                 pc.paper_category_id, pc.name
+        ORDER BY linked_at DESC, pc.paper_category_id, p.paper_id
+    """)
+    abstract fun observePaperUsagesForTopic(topicId: String): Flow<List<TypeCqPaperCategoryUsageDb>>
 
     @Query("SELECT * FROM type_cq_solution_parts WHERE question_id IN (:ids) ORDER BY question_id, position, part_id")
     abstract suspend fun solutionPartsIn(ids: List<String>): List<TypeCqSolutionPartsEntity>
@@ -586,8 +599,8 @@ abstract class TypeCqQuestionDao {
      * or one of the questions no longer exists (everything is checked before the first write). Any exception rolls back every
      * write of this call. The `trg_type_question_fts_update` trigger keeps the FTS rows in step with the new texts.
      *
-     * New rows get the group's current highest `sort_order`, so the card keeps its place in the list (the list shows the oldest
-     * card first, new cards at the bottom, and a card is placed by its lowest `sort_order`, which an added row never changes).
+     * New rows use the group's current maximum sort_order. The Type CQ list is ordered ASC, so the group's earliest
+     * (minimum) sort_order fixes its card position; adding a later label cannot move that card.
      *
      * v0.2.29: [draftKey] (the edit draft of this card) is deleted in the same transaction, after every write succeeded.
      */

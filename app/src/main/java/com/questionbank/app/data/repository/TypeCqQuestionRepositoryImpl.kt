@@ -14,6 +14,7 @@ import com.questionbank.app.data.local.dao.NewSolutionPartRow
 import com.questionbank.app.data.local.dao.NewStimulusImageRow
 import com.questionbank.app.data.local.dao.QuestionSolutionPartsDb
 import com.questionbank.app.data.local.dao.TypeCqQuestionDao
+import com.questionbank.app.data.local.dao.TypeCqPaperCategoryUsageDb
 import com.questionbank.app.data.local.entity.BoardCatalogEntity
 import com.questionbank.app.domain.question.AddBoardResult
 import com.questionbank.app.domain.question.BoardFilter
@@ -32,6 +33,7 @@ import com.questionbank.app.domain.question.BoardsInput
 import com.questionbank.app.domain.question.QuestionSolutionPart
 import com.questionbank.app.domain.question.QuestionStimulusImage
 import com.questionbank.app.domain.question.PaperUsage
+import com.questionbank.app.domain.question.latestPaperCategoryUsages
 import com.questionbank.app.domain.question.QuestionCategoryUpdate
 import com.questionbank.app.domain.question.QuestionRules
 import com.questionbank.app.domain.question.RatingRules
@@ -40,11 +42,12 @@ import com.questionbank.app.domain.question.SearchOutcome
 import com.questionbank.app.domain.question.SaveResult
 import com.questionbank.app.domain.question.SavedGroup
 import com.questionbank.app.domain.question.SavedSubQuestion
-import com.questionbank.app.domain.question.TopicPath
 import com.questionbank.app.domain.question.TypeCqQuestionRepository
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import org.json.JSONArray
@@ -69,27 +72,30 @@ class TypeCqQuestionRepositoryImpl(
 
     override fun observeTopicName(topicId: String): Flow<String?> = dao.observeTopicName(topicId)
 
-    override fun observeTopicPath(topicId: String): Flow<TopicPath?> =
-        dao.observeTopicPath(topicId).map { row -> row?.let { TopicPath(it.subjectName, it.chapterName, it.topicName) } }
-
     override fun observeGroups(topicId: String): Flow<List<SavedGroup>> =
-        dao.observeByTopic(topicId).mapLatest { rows ->
-            if (rows.isEmpty()) emptyList() else enrichGroups(group(rows, tagsOfTopic(topicId)))
+        combine(
+            dao.observeByTopic(topicId).mapLatest { rows ->
+                if (rows.isEmpty()) emptyList()
+                else enrichGroups(group(rows, tagsOfTopic(topicId)), emptyMap())
+            },
+            dao.observePaperUsagesForTopic(topicId).distinctUntilChanged(),
+        ) { groups, paperRows ->
+            attachPaperCategoryUsages(groups, paperRows.groupBy { it.questionId })
         }
 
-    /** Attach ordered solution text/images and stimulus image placement for both normal and searched card results. */
-    private suspend fun enrichGroups(groups: List<SavedGroup>): List<SavedGroup> {
+    /** Attach ordered solution text/images and stimulus image placement for normal and searched card results. */
+    private suspend fun enrichGroups(
+        groups: List<SavedGroup>,
+        observedPaperRows: Map<String, List<TypeCqPaperCategoryUsageDb>>? = null,
+    ): List<SavedGroup> {
         if (groups.isEmpty()) return emptyList()
         val questionIds = groups.flatMap { it.subQuestions }.map { it.id }.distinct()
         val solutionRows = dao.solutionPartsIn(questionIds).groupBy { it.questionId }
-        val paperRows = dao.paperUsagesForQuestions(questionIds).groupBy { it.questionId }
+        val paperRows = observedPaperRows ?: dao.paperUsagesForQuestions(questionIds).groupBy { it.questionId }
         val imageRows = groups.mapNotNull { it.stimulusId }.distinct().associateWith { dao.stimulusImagesFor(it) }
-        return groups.map { saved ->
+        val enriched = groups.map { saved ->
             saved.copy(
                 stimulusImages = imageRows[saved.stimulusId].orEmpty().map { QuestionStimulusImage(it.imageId, it.placement, it.position) },
-                paperUsages = saved.subQuestions.flatMap { question ->
-                    paperRows[question.id].orEmpty().map { PaperUsage(it.paperId, it.shortName, it.title) }
-                }.distinctBy { it.paperId },
                 subQuestions = saved.subQuestions.map { question ->
                     val parts = solutionRows[question.id].orEmpty().map { part ->
                         QuestionSolutionPart(part.partId, part.partType, part.position, part.textContent, part.imageId)
@@ -101,6 +107,30 @@ class TypeCqQuestionRepositoryImpl(
                 },
             )
         }
+        return attachPaperCategoryUsages(enriched, paperRows)
+    }
+
+    /** Update category chips independently; metadata-only changes must not reload solutions or stimulus images. */
+    private fun attachPaperCategoryUsages(
+        groups: List<SavedGroup>,
+        paperRows: Map<String, List<TypeCqPaperCategoryUsageDb>>,
+    ): List<SavedGroup> = groups.map { saved ->
+        saved.copy(
+            paperUsages = latestPaperCategoryUsages(
+                saved.subQuestions.flatMap { question ->
+                    paperRows[question.id].orEmpty().map { usage ->
+                        PaperUsage(
+                            paperId = usage.paperId,
+                            shortName = usage.shortName,
+                            title = usage.title,
+                            categoryId = usage.categoryId,
+                            categoryName = usage.categoryName,
+                            linkedAt = usage.linkedAt,
+                        )
+                    }
+                },
+            ),
+        )
     }
 
     override suspend fun saveGroup(input: QuestionGroupInput): SaveResult {

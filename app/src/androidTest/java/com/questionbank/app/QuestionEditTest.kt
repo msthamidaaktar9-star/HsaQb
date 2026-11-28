@@ -71,7 +71,6 @@ class QuestionEditTest {
 
     private suspend fun groups(topic: String = topicId): List<SavedGroup> = repo.observeGroups(topic).first()
 
-    /** The list is oldest first (Step 1 / A4), so the newest card is the last one. */
     private suspend fun keyOfNewest(): String = QuestionGroupKey.of(groups().last())!!
 
     private fun edit(key: String, stimulus: String, vararg subs: Triple<CqLabel, String, String>) =
@@ -160,7 +159,7 @@ class QuestionEditTest {
         save(topicId, "প্রথম উদ্দীপক", Triple(CqLabel.KA, "ক-এক", ""), Triple(CqLabel.KHA, "খ-এক", ""))
         save(topicId, "", Triple(CqLabel.KA, "একক প্রশ্ন", ""))
         save(topicId, "", Triple(CqLabel.KA, "আরেক একক", ""))
-        val oldest = groups().first() // oldest first: the first saved card is at the top (Step 1 / A4)
+        val oldest = groups().first()
         val key = QuestionGroupKey.of(oldest)!!
         val orderBefore = groups().map { QuestionGroupKey.of(it) }
         now = 2_000L
@@ -171,7 +170,7 @@ class QuestionEditTest {
 
         assertEquals(UpdateResult.Updated, result)
         val after = groups()
-        assertEquals(orderBefore, after.map { QuestionGroupKey.of(it) }) // the card did not jump to the bottom
+        assertEquals(orderBefore, after.map { QuestionGroupKey.of(it) }) // the card did not jump to the top
         assertEquals(listOf(CqLabel.KA, CqLabel.KHA, CqLabel.GA), after.first().subQuestions.map { it.label })
         assertEquals(3.0, after.first().subQuestions[2].marks, 0.0) // marks and type come from the label
         assertEquals(1, found("গ-নতুন").size)
@@ -235,7 +234,7 @@ class QuestionEditTest {
         save(topicId, "", Triple(CqLabel.KA, "প্রথম একক", ""))
         save(topicId, "", Triple(CqLabel.KA, "দ্বিতীয় একক", ""))
         save(otherTopicId, "অন্য উদ্দীপক", Triple(CqLabel.KA, "অন্য প্রশ্ন", ""))
-        val untouchedSameTopic = groups()[0] // the older card; the edited one (the newest) is the last
+        val untouchedSameTopic = groups()[0]
         val untouchedOtherTopic = groups(otherTopicId)
         val key = keyOfNewest()
         now = 2_000L

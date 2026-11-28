@@ -15,9 +15,6 @@ enum class CqLabel(val letter: String, val typeId: String, val typeCode: String,
     }
 }
 
-/** Subject › chapter › topic ("type") names of the open question list; the breadcrumb of the Type CQ window. */
-data class TopicPath(val subjectName: String, val chapterName: String, val topicName: String)
-
 /** What the person typed for one sub-question (raw, not yet cleaned). */
 data class SubQuestionInput(
     val label: CqLabel,
@@ -134,8 +131,30 @@ data class SavedSubQuestion(
     val orderedSolutionParts: List<QuestionSolutionPart> = emptyList(),
 )
 
-/** One saved Paper that references a question; shown as a usage chip on Collection cards. */
-data class PaperUsage(val paperId: String, val shortName: String, val title: String)
+/** One saved Paper that references a question; also carries the parent category for Type CQ card chips. */
+data class PaperUsage(
+    val paperId: String,
+    val shortName: String,
+    val title: String,
+    val categoryId: String = "",
+    val categoryName: String = "",
+    val linkedAt: Long = 0L,
+)
+
+/** One chip per paper category, ordered by the most recent question-to-paper link in that category. */
+fun latestPaperCategoryUsages(usages: List<PaperUsage>): List<PaperUsage> {
+    val latestByCategory = LinkedHashMap<String, PaperUsage>()
+    usages.forEach { usage ->
+        if (usage.categoryId.isBlank() || usage.categoryName.isBlank()) return@forEach
+        val current = latestByCategory[usage.categoryId]
+        if (current == null || usage.linkedAt > current.linkedAt) {
+            latestByCategory[usage.categoryId] = usage
+        }
+    }
+    return latestByCategory.values.sortedWith(
+        compareByDescending<PaperUsage> { it.linkedAt }.thenBy { it.categoryId },
+    )
+}
 
 /** One stimulus with its sub-questions, or one single question without a stimulus. */
 data class SavedGroup(
@@ -150,7 +169,7 @@ data class SavedGroup(
     val stimulusImages: List<QuestionStimulusImage> = emptyList(),
     /** Rating derived from the complete stored group before search can reduce visible sub-questions. */
     val unfilteredFallbackRating: Int? = null,
-    /** Distinct Paper references across the complete saved group, retained for partial-search cards. */
+    /** Paper/category metadata across the complete saved group, retained for partial-search cards. */
     val paperUsages: List<PaperUsage> = emptyList(),
 )
 

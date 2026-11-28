@@ -64,7 +64,6 @@ class QuestionEditDraftTest {
 
     private suspend fun groups(): List<SavedGroup> = repo.observeGroups(topicId).first()
 
-    /** The list is oldest first (Step 1 / A4), so the newest card is the last one. */
     private suspend fun keyOfNewest(): String = QuestionGroupKey.of(groups().last())!!
 
     private fun edit(key: String, stimulus: String, vararg subs: Triple<CqLabel, String, String>) =

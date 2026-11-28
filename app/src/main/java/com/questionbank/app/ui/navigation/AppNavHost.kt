@@ -3,8 +3,8 @@ package com.questionbank.app.ui.navigation
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,16 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,8 +32,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -359,7 +362,15 @@ fun AppNavHost() {
                 ) { entry ->
                     val topicId = entry.arguments?.getString("topicId").orEmpty()
                     val vm: QuestionListViewModel = viewModel(
-                        factory = QuestionListViewModel.factory { QuestionListViewModel(topicId, questionRepo, container.typeCqData.observeCategories(), container.typeCqData.observeQuestionTypes()) }
+                        factory = QuestionListViewModel.factory {
+                            QuestionListViewModel(
+                                topicId = topicId,
+                                repository = questionRepo,
+                                hierarchyRepository = repo,
+                                categoriesFlow = container.typeCqData.observeCategories(),
+                                questionTypesFlow = container.typeCqData.observeQuestionTypes(),
+                            )
+                        }
                     )
                     val savedCount by entry.savedStateHandle.getStateFlow(Routes.SAVED_COUNT_KEY, 0).collectAsState()
                     val edited by entry.savedStateHandle.getStateFlow(Routes.EDITED_KEY, false).collectAsState()
@@ -375,18 +386,14 @@ fun AppNavHost() {
                         },
                         onDelete = vm::deleteGroup,
                         onCopy = vm::duplicateGroup,
-                        onBulkDelete = vm::deleteGroups,
-                        onView = { group -> QuestionGroupKey.of(group)?.let { navController.navigate(Routes.questionDetail(topicId, it)) } },
-                        // breadcrumb: 0 = subject → that subject's chapter list, 1 = chapter → that chapter's topic list (same as the topic list screen);
-                        // 2 = this topic, not tappable.
-                        onCrumbClick = { index ->
-                            when (index) {
-                                0 -> navController.popBackStack(Routes.CHAPTERS, false)
-                                1 -> navController.popBackStack(Routes.TOPICS, false)
-                            }
-                        },
                         imagePipeline = container.imagePipeline,
                         onBack = { navController.popBackStack() },
+                        onCrumbClick = { index ->
+                            when (index) {
+                                0 -> navController.popBackStack(Routes.SUBJECTS, false)
+                                1 -> navController.popBackStack(Routes.CHAPTERS, false)
+                            }
+                        },
                     )
                 }
 
@@ -601,58 +608,55 @@ fun AppNavHost() {
     }
 }
 
-/** Height of the bottom tab bar above the system navigation bar (Step 1 / E3: about 80 → 54 dp). */
-private val BOTTOM_BAR_HEIGHT = 54.dp
-
-/**
- * Compact bottom tab bar (Step 1 / E3). Same five tabs and same navigation as before (one back stack per tab); only the
- * look is smaller: shorter bar, 10 sp labels, a small pill behind the selected glyph. The Material NavigationBar cannot go
- * below 80 dp, so the bar is drawn here; it still reports each tab as a selectable "Tab" for accessibility.
- */
 @Composable
 private fun AppBottomBar(navController: NavHostController, currentDestination: NavDestination?) {
-    Surface(
-        color = NavigationBarDefaults.containerColor,
-        tonalElevation = NavigationBarDefaults.Elevation,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
+            modifier = Modifier.fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .height(BOTTOM_BAR_HEIGHT)
-                .selectableGroup(),
+                .height(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             TABS.forEach { tab ->
                 val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                val contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .selectable(
-                            selected = selected,
-                            role = Role.Tab,
-                            onClick = {
-                                navController.navigate(tab.route) {
-                                    // One back stack per tab: leaving a tab saves where the owner was, coming back restores it.
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                        ),
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            navController.navigate(tab.route) {
+                                // One back stack per tab: leaving a tab saves where the owner was, coming back restores it.
+                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                        .semantics {
+                            role = Role.Tab
+                            this.selected = selected
+                            contentDescription = tab.label
+                        }
+                        .padding(horizontal = 2.dp, vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Box(
+                    Text(
+                        tab.glyph,
                         modifier = Modifier
-                            .width(40.dp)
-                            .height(22.dp)
-                            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(11.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(tab.glyph, fontSize = 14.sp, color = contentColor) }
-                    Text(tab.label, fontSize = 10.sp, maxLines = 1, color = contentColor)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .padding(horizontal = 8.dp, vertical = 0.dp),
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 15.sp,
+                    )
+                    Text(
+                        tab.label,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

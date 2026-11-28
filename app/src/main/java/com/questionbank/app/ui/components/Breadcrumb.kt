@@ -15,19 +15,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/**
- * Horizontally scrollable path (one line, swipe left/right, no scrollbar); every crumb but the last is tappable.
- * Shared by the subject/chapter/topic lists and the Type CQ question list (Step 1 / A1).
- *
- * [onCrumbClick] gets the index in [crumbs]; the last crumb is the current place and is never tappable.
- * [verticalPadding] is the space above and below the text (the question list keeps it small, see E4).
- */
+/** A one-line horizontal path; every crumb except the last can be selected. */
 @Composable
 fun Breadcrumb(
     crumbs: List<String>,
     onCrumbClick: (Int) -> Unit,
-    modifier: Modifier = Modifier,
     verticalPadding: Dp = 6.dp,
+    itemVerticalPadding: Dp = 4.dp,
+    modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
@@ -42,6 +37,7 @@ fun Breadcrumb(
                     "›",
                     modifier = Modifier.padding(horizontal = 6.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
             if (index == crumbs.lastIndex) {
@@ -51,7 +47,7 @@ fun Breadcrumb(
                     label,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
-                    modifier = Modifier.clickable { onCrumbClick(index) }.padding(vertical = 4.dp),
+                    modifier = Modifier.clickable { onCrumbClick(index) }.padding(vertical = itemVerticalPadding),
                 )
             }
         }

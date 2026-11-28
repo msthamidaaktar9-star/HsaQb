@@ -3,54 +3,65 @@ package com.questionbank.app.ui.question
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.questionbank.app.domain.question.BoardItem
 import com.questionbank.app.domain.question.QuestionCardRules
 import com.questionbank.app.domain.question.SavedGroup
-import com.questionbank.app.ui.format.toBengali
-import com.questionbank.app.ui.theme.LocalDarkTheme
 import com.questionbank.app.media.ImagePipeline
 import com.questionbank.app.media.ImageScope
+import com.questionbank.app.ui.format.toBengali
+import com.questionbank.app.ui.theme.LocalDarkTheme
+import com.questionbank.app.ui.theme.QuestionCardPalette
 
-/**
- * One visual card represents a complete stimulus/question group. The ribbon, rating, selection control,
- * source tags, stimulus images and question solution panels follow the reference CollectionScreen order.
- * Android uses Compose-native controls and Bengali labels, while preserving the source layout hierarchy.
- */
+/** One visual card represents a complete stimulus/question group. */
 @Composable
 fun QuestionCard(
     number: Int,
@@ -62,120 +73,342 @@ fun QuestionCard(
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onCopy: (() -> Unit)? = null,
-    onView: (() -> Unit)? = null,
 ) {
+    val dark = LocalDarkTheme.current
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        title = { Text("প্রশ্ন কার্ড মুছবেন?") },
-        text = { Text("এই কার্ডের অন্তর্ভুক্ত সব প্রশ্ন মুছে যাবে। সার্চের ফলাফলে কিছু প্রশ্ন দেখা গেলেও সম্পূর্ণ গ্রুপটি মুছবে। সংরক্ষিত প্রশ্নপত্রে ব্যবহৃত প্রশ্ন হলে মুছে ফেলা আটকে যেতে পারে।") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete?.invoke() }) { Text("মুছুন") } },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("বাতিল") } },
-    )
+    var showReference by remember(group.referenceText) { mutableStateOf(false) }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("প্রশ্ন কার্ড মুছবেন?") },
+            text = { Text("এই কার্ডের অন্তর্ভুক্ত সব প্রশ্ন মুছে যাবে। সার্চের ফলাফলে কিছু প্রশ্ন দেখা গেলেও সম্পূর্ণ গ্রুপটি মুছবে। সংরক্ষিত প্রশ্নপত্রে ব্যবহৃত প্রশ্ন হলে মুছে ফেলা আটকে যেতে পারে।") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete?.invoke() }) { Text("মুছুন") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("বাতিল") } },
+        )
+    }
+    if (showReference) {
+        AlertDialog(
+            onDismissRequest = { showReference = false },
+            text = {
+                if (group.referenceText.isBlank()) {
+                    Text("কোনো রেফারেন্স লেখা নেই")
+                } else {
+                    RichLatexText(
+                        group.referenceText,
+                        Modifier.fillMaxWidth(),
+                        color = if (dark) QuestionCardPalette.DarkBoardText else QuestionCardPalette.LightBoardText,
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showReference = false }) { Text("বন্ধ") } },
+        )
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.5.dp, if (dark) QuestionCardPalette.DarkCardBorder else QuestionCardPalette.LightCardBorder),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary)
-                .padding(start = 8.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "প্রশ্ন ${number.toBengali()}",
-                modifier = Modifier.weight(1f),
-                color = MaterialTheme.colorScheme.onPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-            )
-            RatingBadge(QuestionCardRules.rating(group))
-            if (onToggleSelected != null) {
-                Checkbox(checked = selected, onCheckedChange = onToggleSelected)
-            }
-            if (onEdit != null || onDelete != null || onCopy != null || onView != null) {
-                Spacer(Modifier.width(2.dp))
-                Box {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .height(36.dp)
+                    .background(QuestionCardPalette.Ribbon)
+                    .padding(start = 8.dp, end = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "প্রশ্ন ${number.toBengali()}",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
+                if (onToggleSelected != null) {
+                    Spacer(Modifier.width(3.dp))
                     Box(
-                        modifier = Modifier.size(40.dp).clickable { menuOpen = true }
-                            .semantics { contentDescription = "আরও বিকল্প" },
+                        modifier = Modifier.size(width = 44.dp, height = 36.dp)
+                            .clickable { onToggleSelected(!selected) }
+                            .semantics {
+                                role = Role.Checkbox
+                                toggleableState = if (selected) ToggleableState.On else ToggleableState.Off
+                                contentDescription = "প্রশ্ন নির্বাচন"
+                            },
                         contentAlignment = Alignment.Center,
-                    ) { Text("⋮", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp) }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        if (onEdit != null) DropdownMenuItem(text = { Text("প্রশ্ন সম্পাদনা") }, onClick = { menuOpen = false; onEdit() })
-                        if (onView != null) DropdownMenuItem(text = { Text("বিস্তারিত / রেফারেন্স দেখুন") }, onClick = { menuOpen = false; onView() })
-                        if (onCopy != null) DropdownMenuItem(text = { Text("সম্পূর্ণ গ্রুপ কপি") }, onClick = { menuOpen = false; onCopy() })
-                        if (onDelete != null) DropdownMenuItem(text = { Text("সম্পূর্ণ গ্রুপ মুছুন", color = MaterialTheme.colorScheme.error) }, onClick = { menuOpen = false; confirmDelete = true })
+                    ) {
+                        Box(
+                            Modifier.size(20.dp)
+                                .background(
+                                    color = if (selected) Color.White else Color.Transparent,
+                                    shape = RoundedCornerShape(4.dp),
+                                )
+                                .border(2.dp, Color.White, RoundedCornerShape(4.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) {
+                                Text("✓", color = QuestionCardPalette.Ribbon, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                }
+                // The stimulus-category selector is intentionally kept for the separately specified data/UI step.
+                Spacer(Modifier.weight(1f))
+                TypeCqRatingBadge(QuestionCardRules.rating(group))
+                if (onEdit != null || onDelete != null || onCopy != null || group.stimulusId != null) {
+                    Spacer(Modifier.width(5.dp))
+                    Box {
+                        Box(
+                            modifier = Modifier.size(width = 44.dp, height = 36.dp)
+                                .clickable { menuOpen = true }
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "আরও বিকল্প"
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("⋮", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            if (onEdit != null) {
+                                DropdownMenuItem(text = { Text("প্রশ্ন সম্পাদনা") }, onClick = { menuOpen = false; onEdit() })
+                            }
+                            DropdownMenuItem(
+                                text = { Text("রেফারেন্স দেখুন") },
+                                onClick = { menuOpen = false; showReference = true },
+                                enabled = group.stimulusId != null,
+                            )
+                            if (onCopy != null) {
+                                DropdownMenuItem(text = { Text("সম্পূর্ণ গ্রুপ কপি") }, onClick = { menuOpen = false; onCopy() })
+                            }
+                            if (onDelete != null) {
+                                DropdownMenuItem(
+                                    text = { Text("সম্পূর্ণ গ্রুপ মুছুন", color = MaterialTheme.colorScheme.error) },
+                                    onClick = { menuOpen = false; confirmDelete = true },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val topTags = cardTopTags(group)
+            if (group.paperUsages.isNotEmpty() || topTags.isNotEmpty()) {
+                val metadataDivider = MaterialTheme.colorScheme.outlineVariant
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .background(if (dark) QuestionCardPalette.DarkPaperRow else QuestionCardPalette.LightPaperRow)
+                            .drawBehind {
+                                drawLine(
+                                    color = metadataDivider,
+                                    start = Offset(0f, size.height),
+                                    end = Offset(size.width, size.height),
+                                    strokeWidth = 1.dp.toPx(),
+                                )
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        when {
+                            group.paperUsages.isNotEmpty() && topTags.isNotEmpty() -> {
+                                PaperCategoryChipRow(group.paperUsages, Modifier.weight(1f))
+                                Spacer(Modifier.width(8.dp))
+                                TagChipRow(topTags, boards, Modifier.weight(1f))
+                            }
+                            group.paperUsages.isNotEmpty() -> PaperCategoryChipRow(group.paperUsages, Modifier.weight(1f))
+                            else -> TagChipRow(topTags, boards, Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
+
+            val upperImages = group.stimulusImages.filter { it.placement.equals("TOP", true) }.sortedBy { it.position }
+            val lowerImages = group.stimulusImages.filterNot { it.placement.equals("TOP", true) }.sortedBy { it.position }
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (upperImages.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        upperImages.forEach { image ->
+                            if (imagePipeline != null) {
+                                StimulusImageFrame(imagePipeline, image.imageId, dark)
+                            } else {
+                                StimulusImageUnavailableFrame(dark)
+                            }
+                        }
+                    }
+                }
+                if (group.stimulusText.isNotBlank()) {
+                    RichLatexText(
+                        group.stimulusText,
+                        Modifier.fillMaxWidth(),
+                        color = if (dark) QuestionCardPalette.DarkBoardText else QuestionCardPalette.LightBoardText,
+                    )
+                }
+                if (lowerImages.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        lowerImages.forEach { image ->
+                            if (imagePipeline != null) {
+                                StimulusImageFrame(imagePipeline, image.imageId, dark)
+                            } else {
+                                StimulusImageUnavailableFrame(dark)
+                            }
+                        }
+                    }
+                }
+                if (group.subQuestions.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // The legacy card has one separator above the sub-question section, not between every sub-question.
+                        androidx.compose.material3.HorizontalDivider(
+                            color = if (dark) QuestionCardPalette.DarkQuestionDivider else QuestionCardPalette.LightQuestionDivider,
+                        )
+                        group.subQuestions.forEach { question ->
+                            QuestionCardSubQuestion(
+                                question = question,
+                                boards = boards,
+                                imagePipeline = imagePipeline,
+                                showQuestionBoards = group.stimulusId != null,
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
 
-        if (group.paperUsages.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("ব্যবহৃত প্রশ্নপত্র (${group.paperUsages.size.toBengali()})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                group.paperUsages.forEach { usage ->
+@Composable
+private fun PaperCategoryChipRow(usages: List<com.questionbank.app.domain.question.PaperUsage>, modifier: Modifier = Modifier) {
+    val dark = LocalDarkTheme.current
+    val scrollState = rememberScrollState()
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(scrollState),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            usages.forEach { usage ->
+                val chipShape = RoundedCornerShape(6.dp)
+                val chipColor = if (dark) QuestionCardPalette.DarkPaperChipText else QuestionCardPalette.LightPaperChipText
+                Row(
+                    modifier = Modifier
+                        .clip(chipShape)
+                        .background(if (dark) QuestionCardPalette.DarkPaperChip else QuestionCardPalette.LightPaperChip)
+                        .border(
+                            1.dp,
+                            if (dark) QuestionCardPalette.DarkPaperChipBorder else QuestionCardPalette.LightPaperChipBorder,
+                            chipShape,
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AwardMark(chipColor)
                     Text(
-                        usage.shortName.ifBlank { usage.title },
-                        modifier = Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        fontSize = 11.sp,
+                        usage.categoryName,
+                        color = chipColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                     )
                 }
             }
         }
-        val stimulusTags = group.stimulusBoards
-        if (stimulusTags.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) { TagChipRow(stimulusTags, boards) }
-        }
+        if (scrollState.maxValue > 0) Spacer(
+            Modifier.fillMaxWidth().height(2.dp).drawBehind {
+                val maxScroll = scrollState.maxValue
+                val viewport = scrollState.viewportSize
+                if (maxScroll > 0 && viewport > 0 && size.width > 0f) {
+                    val centerY = size.height / 2f
+                    val trackWidth = size.width
+                    val thumbWidth = (trackWidth * viewport.toFloat() / (viewport + maxScroll))
+                        .coerceAtLeast(16.dp.toPx())
+                        .coerceAtMost(trackWidth)
+                    val progress = (scrollState.value.toFloat() / maxScroll).coerceIn(0f, 1f)
+                    val thumbStart = (trackWidth - thumbWidth) * progress
+                    val trackColor = if (dark) QuestionCardPalette.DarkPaperChipBorder else QuestionCardPalette.LightPaperChipBorder
+                    val thumbColor = if (dark) QuestionCardPalette.DarkPaperChipText else QuestionCardPalette.LightPaperChipText
+                    drawLine(trackColor, Offset(0f, centerY), Offset(trackWidth, centerY), 1.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(thumbColor, Offset(thumbStart, centerY), Offset(thumbStart + thumbWidth, centerY), 1.dp.toPx(), cap = StrokeCap.Round)
+                }
+            },
+        )
+    }
+}
 
-        val upperImages = group.stimulusImages.filter { it.placement.equals("TOP", true) }.sortedBy { it.position }
-        val lowerImages = group.stimulusImages.filterNot { it.placement.equals("TOP", true) }.sortedBy { it.position }
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            if (upperImages.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    upperImages.forEach { image ->
-                        if (imagePipeline != null) MediaThumbnail(imagePipeline, image.imageId, ImageScope.TYPE_CQ)
-                        else Text("উদ্দীপক ছবি", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-            if (group.stimulusText.isNotBlank()) {
-                Text("উদ্দীপক", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                RichLatexText(group.stimulusText, Modifier.fillMaxWidth())
-            }
-            if (group.referenceText.isNotBlank()) {
-                var showReference by remember(group.referenceText) { mutableStateOf(false) }
-                TextButton(onClick = { showReference = !showReference }, modifier = Modifier.padding(0.dp)) {
-                    Text(if (showReference) "রেফারেন্স লুকান" else "রেফারেন্স দেখুন")
-                }
-                if (showReference) {
-                    Text(group.referenceText, modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)).padding(10.dp), style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            if (lowerImages.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    lowerImages.forEach { image ->
-                        if (imagePipeline != null) MediaThumbnail(imagePipeline, image.imageId, ImageScope.TYPE_CQ)
-                        else Text("উদ্দীপক ছবি", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-            group.subQuestions.forEachIndexed { index, question ->
-                if (index > 0) androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                QuestionCardSubQuestion(question = question, boards = boards, imagePipeline = imagePipeline)
-            }
+@Composable
+private fun EyeMark(color: Color) {
+    Canvas(Modifier.size(width = 12.dp, height = 9.dp)) {
+        val eye = Path().apply {
+            moveTo(size.width * 0.08f, size.height * 0.5f)
+            cubicTo(size.width * 0.28f, size.height * 0.05f, size.width * 0.72f, size.height * 0.05f, size.width * 0.92f, size.height * 0.5f)
+            cubicTo(size.width * 0.72f, size.height * 0.95f, size.width * 0.28f, size.height * 0.95f, size.width * 0.08f, size.height * 0.5f)
+            close()
         }
+        drawPath(eye, color = color, style = Stroke(width = 1.dp.toPx()))
+        drawCircle(color = color, radius = 1.4.dp.toPx(), center = Offset(size.width / 2f, size.height / 2f))
+    }
+}
+
+@Composable
+private fun AwardMark(color: Color) {
+    Canvas(Modifier.size(12.dp)) {
+        val stroke = 1.dp.toPx()
+        val center = Offset(size.width / 2f, size.height * 0.34f)
+        val radius = size.minDimension * 0.25f
+        drawCircle(color = color, radius = radius, center = center, style = Stroke(width = stroke))
+        val ribbons = Path().apply {
+            moveTo(center.x - radius * 0.62f, center.y + radius * 0.72f)
+            lineTo(center.x - radius * 0.95f, size.height * 0.94f)
+            lineTo(center.x, size.height * 0.77f)
+            lineTo(center.x + radius * 0.95f, size.height * 0.94f)
+            lineTo(center.x + radius * 0.62f, center.y + radius * 0.72f)
+        }
+        drawPath(ribbons, color = color, style = Stroke(width = stroke))
+    }
+}
+
+@Composable
+private fun StimulusImageFrame(imagePipeline: ImagePipeline, imageId: String, dark: Boolean) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier.fillMaxWidth()
+            .clip(shape)
+            .background(if (dark) QuestionCardPalette.DarkBoardBackground else QuestionCardPalette.LightBoardBackground)
+            .border(
+                1.dp,
+                if (dark) QuestionCardPalette.DarkBoardBorder else QuestionCardPalette.LightBoardBorder,
+                shape,
+            ),
+    ) {
+        MediaFullWidthImage(imagePipeline, imageId, ImageScope.TYPE_CQ)
+    }
+}
+
+@Composable
+private fun StimulusImageUnavailableFrame(dark: Boolean) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier.fillMaxWidth()
+            .height(96.dp)
+            .clip(shape)
+            .background(if (dark) QuestionCardPalette.DarkBoardBackground else QuestionCardPalette.LightBoardBackground)
+            .border(
+                1.dp,
+                if (dark) QuestionCardPalette.DarkBoardBorder else QuestionCardPalette.LightBoardBorder,
+                shape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("ছবি অনুপলব্ধ", style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -184,43 +417,119 @@ private fun QuestionCardSubQuestion(
     question: com.questionbank.app.domain.question.SavedSubQuestion,
     boards: List<BoardItem>,
     imagePipeline: ImagePipeline?,
+    showQuestionBoards: Boolean,
 ) {
+    val dark = LocalDarkTheme.current
     var showSolution by remember(question.id) { mutableStateOf(false) }
+    val hasSolution = question.orderedSolutionParts.isNotEmpty() || question.solutionParts.any(String::isNotBlank)
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                "${question.label?.letter?.let { "$it." } ?: "প্রশ্ন"} · ${marksText(question.marks)} নম্বর",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            if (question.boards.isNotEmpty()) Text("বোর্ড/সাল", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (question.boards.isNotEmpty()) TagChipRow(question.boards, boards)
-        RichLatexText(question.text, Modifier.fillMaxWidth())
-        if (question.shortAnswer.isNotBlank()) { Text("সংক্ষিপ্ত উত্তর:", style = MaterialTheme.typography.bodyMedium); RichLatexText(question.shortAnswer, Modifier.fillMaxWidth()) }
-        val hasSolution = question.orderedSolutionParts.isNotEmpty() || question.solutionParts.any(String::isNotBlank)
-        if (hasSolution) {
-            TextButton(onClick = { showSolution = !showSolution }, modifier = Modifier.padding(0.dp)) {
-                Text(if (showSolution) "সমাধান লুকান" else "সমাধান দেখুন")
-            }
-            if (showSolution) {
-                Column(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(9.dp)).padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
+        Text(
+            "${question.label?.letter?.let { "$it." } ?: "প্রশ্ন"} · ${marksText(question.marks)} নম্বর",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = if (dark) QuestionCardPalette.DarkBoardText else QuestionCardPalette.LightBoardText,
+        )
+        RichLatexText(
+            question.text,
+            Modifier.fillMaxWidth(),
+            color = if (dark) QuestionCardPalette.DarkBoardText else QuestionCardPalette.LightBoardText,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val buttonShape = RoundedCornerShape(8.dp)
+            Box(
+                modifier = Modifier.height(28.dp)
+                    .background(
+                        color = when {
+                            !hasSolution -> if (dark) QuestionCardPalette.DarkDisabledSolution else QuestionCardPalette.LightDisabledSolution
+                            dark -> QuestionCardPalette.DarkSolutionButton
+                            else -> QuestionCardPalette.LightSolutionButton
+                        },
+                        shape = buttonShape,
+                    )
+                    .border(
+                        1.dp,
+                        if (dark) QuestionCardPalette.DarkSolutionBorder else QuestionCardPalette.LightSolutionBorder,
+                        buttonShape,
+                    )
+                    .clickable(enabled = hasSolution) { showSolution = !showSolution }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = if (showSolution) "সমাধান লুকাও" else "সমাধান দেখো"
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val solutionTextColor = when {
+                    !hasSolution -> if (dark) QuestionCardPalette.DarkMuted else QuestionCardPalette.LightMuted
+                    dark -> QuestionCardPalette.DarkSolutionText
+                    else -> QuestionCardPalette.LightSolutionText
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val ordered = question.orderedSolutionParts.sortedBy { it.position }
-                    if (ordered.isNotEmpty()) {
-                        ordered.forEach { part ->
-                            if (part.partType == "IMAGE") {
-                                val id = part.imageId
-                                if (id != null && imagePipeline != null) MediaThumbnail(imagePipeline, id, ImageScope.TYPE_CQ)
-                                else Text("সমাধানের ছবি অনুপলব্ধ", style = MaterialTheme.typography.labelSmall)
-                            } else if (!part.textContent.isNullOrBlank()) RichLatexText(part.textContent, Modifier.fillMaxWidth())
+                    EyeMark(solutionTextColor)
+                    Text(
+                        if (showSolution) "সমাধান লুকাও" else "সমাধান দেখো",
+                        color = solutionTextColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (showQuestionBoards && question.boards.isNotEmpty()) {
+                Box(Modifier.weight(1f)) {
+                    TagChipRow(question.boards, boards, Modifier.fillMaxWidth())
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+        }
+        if (showSolution && hasSolution) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(
+                        if (dark) QuestionCardPalette.DarkSolutionPanel else QuestionCardPalette.LightSolutionPanel,
+                        RoundedCornerShape(9.dp),
+                    )
+                    .border(
+                        1.dp,
+                        if (dark) QuestionCardPalette.DarkSolutionPanelBorder else QuestionCardPalette.LightSolutionPanelBorder,
+                        RoundedCornerShape(9.dp),
+                    )
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                val ordered = question.orderedSolutionParts.sortedBy { it.position }
+                if (ordered.isNotEmpty()) {
+                    ordered.forEach { part ->
+                        if (part.partType == "IMAGE") {
+                            val id = part.imageId
+                            if (id != null && imagePipeline != null) {
+                                MediaThumbnail(imagePipeline, id, ImageScope.TYPE_CQ)
+                            } else {
+                                Text("সমাধানের ছবি অনুপলব্ধ", style = MaterialTheme.typography.labelSmall)
+                            }
+                        } else if (!part.textContent.isNullOrBlank()) {
+                            RichLatexText(
+                                part.textContent,
+                                Modifier.fillMaxWidth(),
+                                color = if (dark) QuestionCardPalette.DarkBoardText else QuestionCardPalette.LightBoardText,
+                            )
                         }
-                    } else {
-                        question.solutionParts.forEach { RichLatexText(it, Modifier.fillMaxWidth()) }
+                    }
+                } else {
+                    question.solutionParts.forEach {
+                        RichLatexText(
+                            it,
+                            Modifier.fillMaxWidth(),
+                            color = if (dark) QuestionCardPalette.DarkBoardText else QuestionCardPalette.LightBoardText,
+                        )
                     }
                 }
             }
@@ -228,22 +537,38 @@ private fun QuestionCardSubQuestion(
     }
 }
 
-/** Yellow rating badge (plan 39.4): light #FEF9C3 / #713F12 / #FDE047, dark #422006 / #FDE68A. */
+/** Shared compact badge retains the existing text format for Chapter CQ. */
 @Composable
 internal fun RatingBadge(rating: Int) {
+    RatingBadgeContent(ratingText(rating))
+}
+
+/** Type CQ uses the five-star label shown in the legacy Collection card. */
+@Composable
+private fun TypeCqRatingBadge(rating: Int) {
+    RatingBadgeContent(typeCqRatingText(rating))
+}
+
+@Composable
+private fun RatingBadgeContent(label: String) {
     val dark = LocalDarkTheme.current
-    val background = if (dark) Color(0xFF422006) else Color(0xFFFEF9C3)
-    val textColor = if (dark) Color(0xFFFDE68A) else Color(0xFF713F12)
-    val border = if (dark) Color(0xFF713F12) else Color(0xFFFDE047)
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(6.dp)
     Text(
-        ratingText(rating),
+        label,
         modifier = Modifier
-            .background(background, shape)
-            .border(1.dp, border, shape)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-        color = textColor,
+            .background(
+                if (dark) QuestionCardPalette.DarkRatingBackground else QuestionCardPalette.LightRatingBackground,
+                shape,
+            )
+            .border(
+                1.dp,
+                if (dark) QuestionCardPalette.DarkRatingBorder else QuestionCardPalette.LightRatingBorder,
+                shape,
+            )
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+        color = if (dark) QuestionCardPalette.DarkRatingText else QuestionCardPalette.LightRatingText,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
+        fontSize = 10.sp,
+        maxLines = 1,
     )
 }
