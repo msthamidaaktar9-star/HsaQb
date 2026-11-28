@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,7 +73,6 @@ fun QuestionListScreen(
     onEdit: (SavedGroup) -> Unit,
     onDelete: (SavedGroup) -> Unit,
     onCopy: (SavedGroup) -> Unit,
-    onView: (SavedGroup) -> Unit,
     imagePipeline: ImagePipeline,
     onBack: () -> Unit,
     onCrumbClick: (Int) -> Unit,
@@ -182,8 +180,8 @@ fun QuestionListScreen(
                     )
                 }
                 val toggleSelection: (String) -> Unit = { key -> selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key }
-                if (showSearch) SearchBody(searchState, boardCatalog, onEdit, onDelete, onCopy, onView, selectedKeys, toggleSelection, visibleGroups, imagePipeline)
-                else ListBody(groups, boardCatalog, onEdit, onDelete, onCopy, onView, selectedKeys, toggleSelection, imagePipeline)
+                if (showSearch) SearchBody(searchState, boardCatalog, onEdit, onDelete, onCopy, selectedKeys, toggleSelection, visibleGroups, imagePipeline)
+                else ListBody(groups, boardCatalog, onEdit, onDelete, onCopy, selectedKeys, toggleSelection, imagePipeline)
             }
         }
     }
@@ -192,7 +190,7 @@ fun QuestionListScreen(
 @Composable
 private fun ListBody(
     current: List<SavedGroup>?, boards: List<BoardItem>, onEdit: (SavedGroup) -> Unit, onDelete: (SavedGroup) -> Unit,
-    onCopy: (SavedGroup) -> Unit, onView: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit,
+    onCopy: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit,
     imagePipeline: ImagePipeline,
 ) {
     when {
@@ -200,14 +198,14 @@ private fun ListBody(
         current.isEmpty() -> Box(Modifier.fillMaxSize()) {
             Text("এই টপিকে এখনো কোনো প্রশ্ন নেই।", modifier = Modifier.align(Alignment.Center).padding(24.dp), style = MaterialTheme.typography.bodyLarge)
         }
-        else -> CardList(current, boards, onEdit, onDelete, onCopy, onView, selectedKeys, onToggle, imagePipeline)
+        else -> CardList(current, boards, onEdit, onDelete, onCopy, selectedKeys, onToggle, imagePipeline)
     }
 }
 
 @Composable
 private fun SearchBody(
     state: SearchUiState, boards: List<BoardItem>, onEdit: (SavedGroup) -> Unit, onDelete: (SavedGroup) -> Unit,
-    onCopy: (SavedGroup) -> Unit, onView: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit, visibleResults: List<SavedGroup>,
+    onCopy: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit, visibleResults: List<SavedGroup>,
     imagePipeline: ImagePipeline,
 ) {
     when (state) {
@@ -215,14 +213,14 @@ private fun SearchBody(
         SearchUiState.NoTerms -> Message("খোঁজার জন্য অক্ষর বা সংখ্যা লিখুন।")
         is SearchUiState.Failed -> Message("খোঁজা যায়নি। আবার চেষ্টা করুন।", isError = true)
         is SearchUiState.Results -> if (visibleResults.isEmpty()) Message("কোনো প্রশ্ন পাওয়া যায়নি.") else
-            CardList(visibleResults, boards, onEdit, onDelete, onCopy, onView, selectedKeys, onToggle, imagePipeline)
+            CardList(visibleResults, boards, onEdit, onDelete, onCopy, selectedKeys, onToggle, imagePipeline)
     }
 }
 
 @Composable
 private fun CardList(
     groups: List<SavedGroup>, boards: List<BoardItem>, onEdit: (SavedGroup) -> Unit, onDelete: (SavedGroup) -> Unit,
-    onCopy: (SavedGroup) -> Unit, onView: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit,
+    onCopy: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit,
     imagePipeline: ImagePipeline,
 ) {
     val pageSize = 40
@@ -244,7 +242,6 @@ private fun CardList(
                 onEdit = { onEdit(group) },
                 onDelete = { onDelete(group) },
                 onCopy = { onCopy(group) },
-                onView = { onView(group) },
             )
         }
         if (shown < groups.size) item(key = "load-more") {
@@ -265,7 +262,7 @@ private fun SearchHeader(query: String, onQueryChange: (String) -> Unit, onClose
         Row(
             modifier = Modifier
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .height(44.dp)
+                .height(56.dp)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
