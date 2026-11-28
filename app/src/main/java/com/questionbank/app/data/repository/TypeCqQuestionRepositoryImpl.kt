@@ -133,12 +133,62 @@ class TypeCqQuestionRepositoryImpl(
         )
     }
 
+
+    // ---- Editor audit (EditorLog): what the editor handed over, what is stored now, and what the rules decided.
+
+    private fun logParts(title: String, parts: List<com.questionbank.app.domain.question.QuestionSolutionPart>) =
+        com.questionbank.app.EditorLog.parts(
+            title,
+            parts.sortedBy { it.position }.map {
+                com.questionbank.app.EditorLog.LogPart(it.partId, it.partType, it.position, it.textContent, it.imageId)
+            },
+        )
+
+    private fun auditEditInput(input: GroupEditInput, original: SavedGroup) {
+        val log = com.questionbank.app.EditorLog
+        log.event("INPUT", "EDIT topic=${input.topicId} group=${input.groupKey}")
+        log.event("INPUT", "stimulus ${log.describe(input.stimulusText)}")
+        log.event("INPUT", "reference ${log.describe(input.referenceText)}")
+        log.event("INPUT", "stimulusImages sent=${input.stimulusImages?.joinToString { "${it.imageId.take(12)}:${it.placement}#${it.position}" } ?: "unchanged"} stored=${original.stimulusImages.joinToString { "${it.imageId.take(12)}:${it.placement}#${it.position}" }}")
+        input.subQuestions.forEach { q ->
+            log.event("INPUT", "question ${q.label.letter} text{${log.describe(q.text)}} answer{${log.describe(q.shortAnswer)}} type=${q.questionTypeId} marks=${q.marks}")
+        }
+        input.solutionsByLabel.forEach { (label, texts) ->
+            log.event("INPUT", "solutionTexts ${label.letter}: " + texts.withIndex().joinToString(" ; ") { (i, t) -> "[$i]{${log.describe(t)}}" })
+        }
+        input.solutionPartsByLabel?.forEach { (label, parts) -> logParts("SENT ${label.letter}", parts) }
+        original.subQuestions.forEach { q -> logParts("STORED ${q.label?.letter ?: "?"} (question ${q.id.take(8)})", q.orderedSolutionParts) }
+    }
+
+    private fun auditCreateInput(input: QuestionGroupInput) {
+        val log = com.questionbank.app.EditorLog
+        log.event("INPUT", "CREATE topic=${input.topicId}")
+        log.event("INPUT", "stimulus ${log.describe(input.stimulusText)}")
+        log.event("INPUT", "reference ${log.describe(input.referenceText)}")
+        log.event("INPUT", "stimulusImages=${input.stimulusImages.joinToString { "${it.imageId.take(12)}:${it.placement}#${it.position}" }}")
+        input.subQuestions.forEach { q ->
+            log.event("INPUT", "question ${q.label.letter} text{${log.describe(q.text)}} answer{${log.describe(q.shortAnswer)}} solutionTexts=${q.solutionParts.size}")
+        }
+        input.solutionPartsByLabel.forEach { (label, parts) -> logParts("SENT ${label.letter}", parts) }
+    }
+
+    private fun describeEditRules(checked: QuestionEditRules.Checked): String =
+        if (checked is QuestionEditRules.Checked.Ok) {
+            "Ok | textUpdates=${checked.updates.size} adds=${checked.adds.size} deletes=${checked.deletes.size} " +
+                "ratingUpdates=${checked.ratingUpdates.size} boardUpdates=${checked.boardUpdates.size} metadataUpdates=${checked.metadataUpdates.size} " +
+                "categoryUpdates=${checked.categoryUpdates.size} solutionUpdates(text-only)=${checked.solutionUpdates.size} " +
+                "stimulusTextChanged=${checked.stimulusText != null} referenceChanged=${checked.referenceText != null}"
+        } else {
+            checked::class.simpleName ?: checked.toString()
+        }
+
     override suspend fun saveGroup(input: QuestionGroupInput): SaveResult {
         val snapshot = try {
             com.questionbank.app.domain.editor.EditorSaveCommand.typeCqCreate(input).input
         } catch (e: Exception) {
             return SaveResult.Failed(e.message ?: "Invalid Type_CQ save scope")
         }
+        auditCreateInput(snapshot)
         val ok = when (val checked = QuestionRules.check(snapshot)) {
             QuestionRules.Checked.Empty -> return SaveResult.Empty
             is QuestionRules.Checked.MissingText -> return SaveResult.MissingQuestionText(checked.label)
@@ -395,7 +445,10 @@ class TypeCqQuestionRepositoryImpl(
                 "updateGroup(edit) topic=${snapshot.topicId} group=${snapshot.groupKey} parts=" +
                     partsForLog.joinToString { "[q=${it.first.take(8)} ${it.second} ${it.third}]" },
             )
-            val ok = when (val checked = QuestionEditRules.check(original, snapshot)) {
+            auditEditInput(snapshot, original)
+            val rulesChecked = QuestionEditRules.check(original, snapshot)
+            com.questionbank.app.EditorLog.event("RULES", describeEditRules(rulesChecked))
+            val ok = when (val checked = rulesChecked) {
                 QuestionEditRules.Checked.NoChange -> return UpdateResult.NoChange
                 QuestionEditRules.Checked.BlankedStimulus -> return UpdateResult.BlankedStimulus
                 is QuestionEditRules.Checked.BlankedQuestion -> return UpdateResult.BlankedQuestion(checked.label)
@@ -421,6 +474,16 @@ class TypeCqQuestionRepositoryImpl(
                 )
             }
             val categoryUpdates = ok.categoryUpdates.map { QuestionCategoriesDb(it.questionId, it.categoryIds) }
+            // The ordered-parts path (text AND image blocks, blanks kept as stored) is authoritative for every question it
+            // covers. The text-only path filters blank text blocks, so running both on one question made the DAO read-back
+            // disagree (stored "" block vs filtered list) and roll back the whole save.
+            val orderedSolutionUpdates = snapshot.solutionPartsByLabel.orEmpty().mapNotNull { (label, parts) ->
+                val questionId = original.subQuestions.firstOrNull { it.label == label }?.id
+                questionId?.let { id -> QuestionSolutionPartsDb(id, parts.map { part ->
+                    NewSolutionPartRow(part.partId, part.partType, part.position, part.textContent, part.imageId)
+                }) }
+            }
+            val orderedSolutionIds = orderedSolutionUpdates.map { it.questionId }.toSet()
             val written = dao.updateGroup(
                 topicId = snapshot.topicId,
                 stimulusId = original.stimulusId,
@@ -428,7 +491,7 @@ class TypeCqQuestionRepositoryImpl(
                 newReferenceText = ok.referenceText,
                 updates = ok.updates.map { QuestionTextUpdate(it.questionId, it.text, it.answer) },
                 metadataUpdates = ok.metadataUpdates.map { DbQuestionMetadataUpdate(it.questionId, it.questionTypeId, it.marks) },
-                solutionUpdates = ok.solutionUpdates.map { DbQuestionSolutionUpdate(it.questionId, it.parts) },
+                solutionUpdates = ok.solutionUpdates.filter { it.questionId !in orderedSolutionIds }.map { DbQuestionSolutionUpdate(it.questionId, it.parts) },
                 adds = rows,
                 now = clock(),
                 draftKey = editDraftKey(snapshot.groupKey),
@@ -441,12 +504,7 @@ class TypeCqQuestionRepositoryImpl(
                 deletes = ok.deletes,
                 categoryUpdates = categoryUpdates,
                 editorDraftKey = snapshot.editorDraftKey,
-                solutionPartUpdates = snapshot.solutionPartsByLabel.orEmpty().mapNotNull { (label, parts) ->
-                    val questionId = original.subQuestions.firstOrNull { it.label == label }?.id
-                    questionId?.let { id -> QuestionSolutionPartsDb(id, parts.map { part ->
-                        NewSolutionPartRow(part.partId, part.partType, part.position, part.textContent, part.imageId)
-                    }) }
-                },
+                solutionPartUpdates = orderedSolutionUpdates,
                 stimulusImageReplacement = snapshot.stimulusImages?.map { NewStimulusImageRow(it.imageId, it.placement, it.position) },
             )
             if (!written) return explainUpdateRefusal(

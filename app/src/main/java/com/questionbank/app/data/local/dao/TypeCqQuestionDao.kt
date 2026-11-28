@@ -378,6 +378,21 @@ abstract class TypeCqQuestionDao {
      * already owns [wanted] (callers delete the question's own parts first), store the part under a fresh id instead of
      * failing the whole save with "UNIQUE constraint failed: type_cq_solution_parts.part_id". Content is unchanged.
      */
+    /** Editor audit: one named read-back check as PASS / FAIL; the detail (expected vs stored) is built only when it failed. */
+    private suspend fun logCheck(name: String, ok: Boolean, detail: suspend () -> String = { "" }) {
+        if (ok) {
+            com.questionbank.app.EditorLog.verify(name, true)
+        } else {
+            val text = runCatching { detail() }.getOrElse { "(detail failed: ${it.message})" }
+            com.questionbank.app.EditorLog.verify(name, false) { text }
+        }
+    }
+
+    private fun describeParts(parts: List<TypeCqSolutionPartsEntity>): String =
+        parts.sortedBy { it.position }.joinToString(" | ") {
+            com.questionbank.app.EditorLog.LogPart(it.partId, it.partType, it.position, it.textContent, it.imageId).line()
+        }
+
     private suspend fun safePartId(wanted: String): String {
         if (ownerOfPart(wanted) == null) return wanted
         val fresh = UUID.randomUUID().toString()
@@ -587,6 +602,33 @@ abstract class TypeCqQuestionDao {
         val categoriesMatch = items.all { item -> categoriesByQuestion[item.id].orEmpty().toSet() == item.categoryIds.toSet() }
         val stimulusImagesMatch = stimulusId == null || stimulusImagesFor(stimulusId).map { Triple(it.imageId, it.placement, it.position) } ==
             stimulusImageRows.sortedWith(compareBy<NewStimulusImageRow> { it.position }.thenBy { it.imageId }).mapIndexed { index, it -> Triple(it.imageId, it.placement, index.toLong()) }
+        val insertLog = com.questionbank.app.EditorLog
+        logCheck("new questions (text / answer / rating / type / marks)", questionsMatch) {
+            buildString {
+                for (item in items) {
+                    val stored = storedRows[item.id]
+                    append("q=${item.id.take(8)} text{${insertLog.describe(item.text)}} storedText{${insertLog.describe(stored?.questionText)}} ")
+                    append("answer{${insertLog.describe(item.answer)}} storedAnswer{${insertLog.describe(stored?.shortAnswer)}} ; ")
+                }
+            }
+        }
+        logCheck("new solution parts", solutionsMatch) {
+            buildString {
+                for (item in items) append("q=${item.id.take(8)} stored=").append(describeParts(solutionParts(item.id))).append(" ; ")
+            }
+        }
+        logCheck("stimulus text / reference / rating", stimulusMatch) {
+            "expectedText{${insertLog.describe(stimulusText)}} storedText{${insertLog.describe(stimulusId?.let { readStimulusText(it) })}} " +
+                "expectedReference{${insertLog.describe(referenceText)}} storedReference{${insertLog.describe(stimulusId?.let { readStimulusReference(it) })}}"
+        }
+        logCheck("boards", boardsMatch)
+        logCheck("categories", categoriesMatch) {
+            items.joinToString(" ; ") { "q=${it.id.take(8)} expected=${it.categoryIds.sorted()} stored=${categoriesByQuestion[it.id].orEmpty().sorted()}" }
+        }
+        logCheck("stimulus images", stimulusImagesMatch) {
+            "expected=${stimulusImageRows.sortedWith(compareBy<NewStimulusImageRow> { it.position }.thenBy { it.imageId }).mapIndexed { i, r -> "${r.imageId.take(12)}:${r.placement}#$i" }} " +
+                "stored=${stimulusId?.let { sid -> stimulusImagesFor(sid).map { "${it.imageId.take(12)}:${it.placement}#${it.position}" } }}"
+        }
         check(questionsMatch && solutionsMatch && stimulusMatch && boardsMatch && categoriesMatch && stimulusImagesMatch) {
             "Type_CQ insert read-back mismatch; transaction rolled back"
         }
@@ -780,17 +822,20 @@ abstract class TypeCqQuestionDao {
             stored != null && stored.questionText == item.text && stored.shortAnswer == item.answer &&
                 stored.rating == item.rating && stored.questionTypeId == item.typeId && stored.marks == item.marks
         }
-        val solutionsMatch = solutionUpdates.all { update ->
+        val solutionTextOnlyMatch = solutionUpdates.all { update ->
             solutionParts(update.questionId).filter { it.partType == "TEXT" }.mapNotNull { it.textContent } == update.parts
-        } && solutionPartUpdates.all { update ->
+        }
+        val solutionOrderedMatch = solutionPartUpdates.all { update ->
             solutionParts(update.questionId).sortedBy { it.position }.map { Triple(it.partType, it.textContent, it.imageId) } ==
                 update.parts.sortedBy { it.position }.map { Triple(it.partType, it.textContent, it.imageId) }
-        } && adds.all { item ->
+        }
+        val solutionAddedMatch = adds.all { item ->
             val stored = solutionParts(item.id).sortedBy { it.position }
             if (item.orderedSolutionParts.isNotEmpty()) stored.map { Triple(it.partType, it.textContent, it.imageId) } ==
                 item.orderedSolutionParts.sortedBy { it.position }.map { Triple(it.partType, it.textContent, it.imageId) }
             else stored.filter { it.partType == "TEXT" }.mapNotNull { it.textContent } == item.solutionParts
         }
+        val solutionsMatch = solutionTextOnlyMatch && solutionOrderedMatch && solutionAddedMatch
         val stimulusMatch = stimulusId == null || (
             (newStimulusText == null || readStimulusText(stimulusId) == newStimulusText) &&
                 (newReferenceText == null || readStimulusReference(stimulusId) == newReferenceText) &&
@@ -810,6 +855,61 @@ abstract class TypeCqQuestionDao {
                 .sortedWith(compareBy<NewStimulusImageRow> { it.position }.thenBy { it.imageId })
                 .mapIndexed { index, it -> Triple(it.imageId, it.placement, index.toLong()) }
         } == true
+        val log = com.questionbank.app.EditorLog
+        logCheck("question text / short answer", textMatches) {
+            updates.filterNot { u -> storedRows[u.questionId]?.let { it.questionText == u.text && it.shortAnswer == u.answer } == true }
+                .joinToString(" ; ") { u ->
+                    "q=${u.questionId.take(8)} expectedText{${log.describe(u.text)}} storedText{${log.describe(storedRows[u.questionId]?.questionText)}} " +
+                        "expectedAnswer{${log.describe(u.answer)}} storedAnswer{${log.describe(storedRows[u.questionId]?.shortAnswer)}}"
+                }
+        }
+        logCheck("question type / marks", metadataMatches) {
+            metadataUpdates.joinToString(" ; ") { "q=${it.questionId.take(8)} expected type=${it.typeId} marks=${it.marks} stored type=${storedRows[it.questionId]?.questionTypeId} marks=${storedRows[it.questionId]?.marks}" }
+        }
+        logCheck("ratings", ratingsMatch) {
+            ratingUpdates.joinToString(" ; ") { "q=${it.questionId.take(8)} expected=${it.rating} stored=${storedRows[it.questionId]?.rating}" }
+        }
+        logCheck("added sub-questions", addedRowsMatch) {
+            adds.joinToString(" ; ") { "q=${it.id.take(8)} text{${log.describe(it.text)}} storedText{${log.describe(storedRows[it.id]?.questionText)}}" }
+        }
+        logCheck("solution (text-only path)", solutionTextOnlyMatch) {
+            buildString {
+                for (u in solutionUpdates) {
+                    append("q=${u.questionId.take(8)} expectedTexts=")
+                    append(u.parts.withIndex().joinToString(",") { (i, t) -> "[$i]{${log.describe(t)}}" })
+                    append(" storedParts=").append(describeParts(solutionParts(u.questionId))).append(" ; ")
+                }
+            }
+        }
+        logCheck("solution (ordered text+image path)", solutionOrderedMatch) {
+            buildString {
+                for (u in solutionPartUpdates) {
+                    append("q=${u.questionId.take(8)} expected=")
+                    append(u.parts.sortedBy { it.position }.joinToString(" | ") {
+                        com.questionbank.app.EditorLog.LogPart(it.partId, it.partType, it.position, it.textContent, it.imageId).line()
+                    })
+                    append(" stored=").append(describeParts(solutionParts(u.questionId))).append(" ; ")
+                }
+            }
+        }
+        logCheck("solution (added sub-questions)", solutionAddedMatch) {
+            buildString {
+                for (item in adds) append("q=${item.id.take(8)} stored=").append(describeParts(solutionParts(item.id))).append(" ; ")
+            }
+        }
+        logCheck("stimulus text / reference / rating", stimulusMatch) {
+            "expectedText{${log.describe(newStimulusText)}} storedText{${log.describe(stimulusId?.let { readStimulusText(it) })}} " +
+                "expectedReference{${log.describe(newReferenceText)}} storedReference{${log.describe(stimulusId?.let { readStimulusReference(it) })}} " +
+                "expectedRating=$newStimulusRating storedRating=${stimulusId?.let { readStimulusRating(it) }}"
+        }
+        logCheck("boards", boardsMatch) { "boardUpdates=${boardUpdates.size} adds=${adds.size} stimulusBoardsChanged=$changeStimulusBoards" }
+        logCheck("categories", categoriesMatch) {
+            categoryUpdates.joinToString(" ; ") { "q=${it.questionId.take(8)} expected=${it.categoryIds.sorted()} stored=${storedCategories[it.questionId].orEmpty().sorted()}" }
+        }
+        logCheck("stimulus images", stimulusImagesMatch) {
+            "expected=${stimulusImageReplacement?.sortedWith(compareBy<NewStimulusImageRow> { it.position }.thenBy { it.imageId })?.mapIndexed { i, r -> "${r.imageId.take(12)}:${r.placement}#$i" }} " +
+                "stored=${stimulusId?.let { sid -> stimulusImagesFor(sid).map { "${it.imageId.take(12)}:${it.placement}#${it.position}" } }}"
+        }
         check(textMatches && metadataMatches && ratingsMatch && addedRowsMatch && solutionsMatch && stimulusMatch && boardsMatch && categoriesMatch && stimulusImagesMatch) {
             "Type_CQ update read-back mismatch; transaction rolled back"
         }
