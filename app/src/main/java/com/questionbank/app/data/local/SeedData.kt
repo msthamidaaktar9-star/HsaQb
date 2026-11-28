@@ -39,38 +39,9 @@ internal object SeedData {
 
     private const val SEED_TIME = 1_700_000_000_000L
 
-    /**
-     * Version of the built-in board catalog seed set, independent of the Room schema and app versions.
-     * Increase only when adding a new built-in seed revision. Existing rows are never overwritten:
-     * names and archive state are user-editable, while board_id/code remain stable identifiers.
-     */
-    const val BOARD_CATALOG_SEED_VERSION = 1
-    private const val BOARD_CATALOG_SEED_KEY = "seed.board_catalog.version"
-
-    /** Idempotent INSERT OR IGNORE statements; safe for fresh, restored and already-populated v1 databases. */
+    /** Idempotent like [statements]: INSERT OR IGNORE, so a restored or older database gets the built-in boards on the next open. */
     val boardStatements: List<String> = builtinBoards.mapIndexed { index, b ->
         "INSERT OR IGNORE INTO board_catalog(board_id, code, display_name, board_kind, is_archived, sort_order, created_at, updated_at) " +
             "VALUES('brd_${b.code}', '${b.code}', '${b.name}', 'BUILTIN', 0, ${index + 1}, $SEED_TIME, $SEED_TIME)"
-    }
-
-    /**
-     * Records the highest applied board-catalog seed revision in app_metadata as a JSON integer.
-     * The marker is written after the seed INSERTs. Reopening the same revision is a no-op and
-     * running an older app cannot move the recorded revision backwards.
-     */
-    fun boardCatalogVersionStatement(
-        appliedAt: Long,
-        version: Int = BOARD_CATALOG_SEED_VERSION,
-    ): String {
-        require(appliedAt >= 0L) { "Seed timestamp must be a non-negative epoch-millisecond value" }
-        require(version > 0) { "Seed version must be positive" }
-        return """
-            INSERT INTO app_metadata(key, value_json, updated_at)
-            VALUES('$BOARD_CATALOG_SEED_KEY', '$version', $appliedAt)
-            ON CONFLICT(key) DO UPDATE SET
-                value_json = excluded.value_json,
-                updated_at = excluded.updated_at
-            WHERE CAST(app_metadata.value_json AS INTEGER) < CAST(excluded.value_json AS INTEGER)
-        """.trimIndent()
     }
 }

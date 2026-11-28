@@ -9,6 +9,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.questionbank.app.data.local.QuestionBankDatabase
+import com.questionbank.app.data.local.entity.TypeCqQuestionCategoriesEntity
 import com.questionbank.app.data.local.forceFullSync
 import com.questionbank.app.data.repository.TypeCqHierarchyRepositoryImpl
 import com.questionbank.app.data.repository.TypeCqQuestionRepositoryImpl
@@ -97,6 +98,120 @@ class TypeCqQuestionRepositoryTest {
         assertEquals("গ উত্তর", groups[0].subQuestions[1].shortAnswer)
         assertEquals(2L, count("SELECT COUNT(*) FROM type_cq_question_fts"))
         assertEquals(2L, count("SELECT COUNT(DISTINCT fts_id) FROM type_cq_questions"))
+    }
+
+
+    @Test
+    fun stimulusCategoriesPersistLoadInCardAndDuplicateWithTheStimulus() = runBlocking {
+        insertTypeCategory("cat-one", "জীববিজ্ঞান")
+        insertTypeCategory("cat-two", "পদার্থবিজ্ঞান")
+
+        val saved = repo.saveGroup(
+            group("উদ্দীপক", Triple(CqLabel.KA, "প্রশ্ন", "")).copy(
+                stimulusCategoryIds = listOf("cat-one", "cat-two"),
+            ),
+        )
+        assertTrue(saved is SaveResult.Saved)
+        val sourceStimulusId = (saved as SaveResult.Saved).stimulusId!!
+
+        val source = repo.observeGroups(topicId).first().single()
+        assertEquals(listOf("cat-one", "cat-two"), source.stimulusCategoryIds)
+        assertEquals(2L, count("SELECT COUNT(*) FROM type_cq_stimulus_category_links WHERE stimulus_id = '${sourceStimulusId}'"))
+
+        val duplicate = repo.duplicateGroup(topicId, "s-$sourceStimulusId")
+        assertTrue("expected Saved but was $duplicate", duplicate is SaveResult.Saved)
+        val duplicateStimulusId = (duplicate as SaveResult.Saved).stimulusId!!
+        assertTrue(sourceStimulusId != duplicateStimulusId)
+
+        val groups = repo.observeGroups(topicId).first()
+        assertEquals(2, groups.size)
+        assertEquals(listOf("cat-one", "cat-two"), groups.first { it.stimulusId == duplicateStimulusId }.stimulusCategoryIds)
+        assertEquals(4L, count("SELECT COUNT(*) FROM type_cq_stimulus_category_links"))
+    }
+
+    @Test
+    fun singleQuestionCardCategoryDropdownUsesThatQuestionsExistingLinks() = runBlocking {
+        insertTypeCategory("single-cat", "একক প্রশ্নের দাগ")
+        val saved = repo.saveGroup(group("", Triple(CqLabel.KA, "একটি একক প্রশ্ন", "")))
+        assertTrue(saved is SaveResult.Saved)
+        val questionId = (saved as SaveResult.Saved).questionIds.single()
+
+        assertTrue(repo.setStimulusCategories(topicId, null, questionId, listOf("single-cat")))
+
+        val card = repo.observeGroups(topicId).first().single()
+        assertNull(card.stimulusId)
+        assertEquals(listOf("single-cat"), card.subQuestions.single().categoryIds)
+        assertEquals(0L, count("SELECT COUNT(*) FROM type_cq_stimulus_category_links"))
+        assertEquals(1L, count("SELECT COUNT(*) FROM type_cq_question_category_links WHERE question_id = '$questionId'"))
+    }
+
+    @Test
+    fun archivedStimulusCategoryIsRetainedButCannotBeAssignedToAnotherStimulus() = runBlocking {
+        insertTypeCategory("archived-cat", "পুরোনো ক্যাটাগরি")
+        val source = repo.saveGroup(group("প্রথম উদ্দীপক", Triple(CqLabel.KA, "প্রথম প্রশ্ন", "")))
+        val sourceStimulusId = (source as SaveResult.Saved).stimulusId!!
+        assertTrue(repo.setStimulusCategories(topicId, sourceStimulusId, null, listOf("archived-cat")))
+        assertEquals(1, db.categoryDataDao().setTypeCategoryArchived("archived-cat", 1, 20L))
+
+        // Existing card keeps its archived assignment; a new card cannot claim it.
+        assertEquals(listOf("archived-cat"), repo.observeGroups(topicId).first().single().stimulusCategoryIds)
+        val other = repo.saveGroup(group("দ্বিতীয় উদ্দীপক", Triple(CqLabel.KA, "দ্বিতীয় প্রশ্ন", ""))) as SaveResult.Saved
+        assertTrue(!repo.setStimulusCategories(topicId, other.stimulusId, null, listOf("archived-cat")))
+        assertTrue(repo.setStimulusCategories(topicId, sourceStimulusId, null, emptyList()))
+        assertTrue(repo.observeGroups(topicId).first().first { it.stimulusId == sourceStimulusId }.stimulusCategoryIds.isEmpty())
+    }
+
+    @Test
+    fun deletingStimulusCardCascadesItsStimulusCategoryLinksOnly() = runBlocking {
+        insertTypeCategory("delete-cat", "মুছে ফেলার ক্যাটাগরি")
+        val saved = repo.saveGroup(
+            group("মুছে ফেলার উদ্দীপক", Triple(CqLabel.KA, "প্রশ্ন", "")).copy(
+                categoriesByLabel = mapOf(CqLabel.KA to listOf("delete-cat")),
+            ),
+        ) as SaveResult.Saved
+        val stimulusId = saved.stimulusId!!
+        val questionId = saved.questionIds.single()
+        assertTrue(repo.setStimulusCategories(topicId, stimulusId, null, listOf("delete-cat")))
+
+        assertTrue(repo.deleteGroup(topicId, "s-$stimulusId"))
+
+        assertEquals(0L, count("SELECT COUNT(*) FROM type_cq_stimulus_category_links WHERE stimulus_id = '$stimulusId'"))
+        assertEquals(0L, count("SELECT COUNT(*) FROM type_cq_stimuli WHERE stimulus_id = '$stimulusId'"))
+        assertEquals(0L, count("SELECT COUNT(*) FROM type_cq_question_category_links WHERE question_id = '$questionId'"))
+        assertEquals(1L, count("SELECT COUNT(*) FROM type_cq_question_categories WHERE category_id = 'delete-cat'"))
+    }
+
+    @Test
+    fun reassigningTypeCategoryMovesBothQuestionAndStimulusLinksBeforeArchive() = runBlocking {
+        insertTypeCategory("source-cat", "পুরোনো")
+        insertTypeCategory("target-cat", "নতুন")
+        val saved = repo.saveGroup(
+            group("উদ্দীপক", Triple(CqLabel.KA, "প্রশ্ন", "")).copy(
+                categoriesByLabel = mapOf(CqLabel.KA to listOf("source-cat")),
+            ),
+        ) as SaveResult.Saved
+        val stimulusId = saved.stimulusId!!
+        val questionId = saved.questionIds.single()
+        assertTrue(repo.setStimulusCategories(topicId, stimulusId, null, listOf("source-cat")))
+
+        // A category with either relation type cannot be archived as unused.
+        assertTrue(!db.categoryDataDao().archiveTypeIfUnused("source-cat", 30L))
+        assertTrue(db.categoryDataDao().reassignAndArchiveType("source-cat", "target-cat", 31L))
+
+        assertEquals(0L, count("SELECT COUNT(*) FROM type_cq_question_category_links WHERE category_id = 'source-cat'"))
+        assertEquals(0L, count("SELECT COUNT(*) FROM type_cq_stimulus_category_links WHERE category_id = 'source-cat'"))
+        assertEquals(1L, count("SELECT COUNT(*) FROM type_cq_question_category_links WHERE question_id = '$questionId' AND category_id = 'target-cat'"))
+        assertEquals(1L, count("SELECT COUNT(*) FROM type_cq_stimulus_category_links WHERE stimulus_id = '$stimulusId' AND category_id = 'target-cat'"))
+        assertEquals(1L, count("SELECT is_archived FROM type_cq_question_categories WHERE category_id = 'source-cat'"))
+    }
+
+    private suspend fun insertTypeCategory(id: String, name: String) {
+        db.categoryDataDao().insertTypeCategory(
+            TypeCqQuestionCategoriesEntity(
+                categoryId = id, name = name, description = "", color = "", icon = "",
+                sortOrder = 0L, isArchived = 0L, createdAt = 1L, updatedAt = 1L,
+            ),
+        )
     }
 
     @Test
@@ -308,6 +423,7 @@ class TypeCqQuestionRepositoryTest {
         Room.databaseBuilder(context, QuestionBankDatabase::class.java, dbName)
             .setDriver(BundledSQLiteDriver())
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .addMigrations(QuestionBankDatabase.MIGRATION_1_2)
             .addCallback(QuestionBankDatabase.CANONICAL_OBJECTS_CALLBACK)
             .build()
 }

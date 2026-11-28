@@ -225,6 +225,7 @@ class TypeCqQuestionRepositoryImpl(
                 snapshot.topicId, stimulusId, ok.stimulusText, ok.referenceText, stimulusRating, stimulusTags,
                 rows, clock(), draftKey(snapshot.topicId), snapshot.editorDraftKey,
                 snapshot.stimulusImages.map { NewStimulusImageRow(it.imageId, it.placement, it.position) },
+                snapshot.stimulusCategoryIds,
             )
             if (!written) return explainCreateRefusal(snapshot.topicId, rows, snapshot.stimulusImages)
             // The DAO performs all read-back checks before removing the draft, inside the same Room transaction.
@@ -338,6 +339,21 @@ class TypeCqQuestionRepositoryImpl(
         null
     }
 
+    override suspend fun setStimulusCategories(
+        topicId: String,
+        stimulusId: String?,
+        singleQuestionId: String?,
+        categoryIds: List<String>,
+    ): Boolean = try {
+        if (topicId.isBlank()) return false
+        beforeWrite()
+        dao.replaceCardCategories(topicId, stimulusId, singleQuestionId, categoryIds, clock())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+
     override suspend fun deleteGroup(topicId: String, groupKey: String): Boolean = try {
         val current = loadOriginal(topicId, groupKey) ?: return false
         val ids = current.subQuestions.map { it.id }
@@ -380,6 +396,7 @@ class TypeCqQuestionRepositoryImpl(
             referenceText = original.referenceText,
             categoriesByLabel = original.subQuestions.mapNotNull { q -> q.label?.let { it to q.categoryIds } }.toMap(),
             stimulusImages = original.stimulusImages,
+            stimulusCategoryIds = original.stimulusCategoryIds,
             solutionPartsByLabel = original.subQuestions.mapNotNull { q -> q.label?.let { it to q.orderedSolutionParts.map { part -> part.copy(partId = newId()) } } }.toMap(),
         )
         return saveGroup(input)
@@ -397,6 +414,7 @@ class TypeCqQuestionRepositoryImpl(
             stimulus = if (stimulusIds.isEmpty()) emptyMap() else toTags(dao.stimulusBoardsIn(stimulusIds)),
             question = if (questionIds.isEmpty()) emptyMap() else toTags(dao.questionBoardsIn(questionIds)),
             categories = if (questionIds.isEmpty()) emptyMap() else dao.categoryLinksIn(questionIds).groupBy({ it.questionId }, { it.categoryId }),
+            stimulusCategories = if (stimulusIds.isEmpty()) emptyMap() else dao.stimulusCategoryLinksIn(stimulusIds).groupBy({ it.stimulusId }, { it.categoryId }),
         )
         val solutions = if (questionIds.isEmpty()) emptyMap() else dao.solutionPartsIn(questionIds)
             .filter { it.partType == "TEXT" && it.textContent != null }
@@ -611,6 +629,7 @@ class TypeCqQuestionRepositoryImpl(
         val stimulus: Map<String, List<BoardTag>>,
         val question: Map<String, List<BoardTag>>,
         val categories: Map<String, List<String>> = emptyMap(),
+        val stimulusCategories: Map<String, List<String>> = emptyMap(),
     )
 
     private fun toTags(rows: List<BoardRowDb>): Map<String, List<BoardTag>> =
@@ -618,7 +637,13 @@ class TypeCqQuestionRepositoryImpl(
 
     private suspend fun tagsOfTopic(topicId: String): Tags {
         val categories = dao.categoryLinksOfTopic(topicId).groupBy({ it.questionId }, { it.categoryId })
-        return Tags(toTags(dao.stimulusBoardsOfTopic(topicId)), toTags(dao.questionBoardsOfTopic(topicId)), categories)
+        val stimulusCategories = dao.stimulusCategoryLinksOfTopic(topicId).groupBy({ it.stimulusId }, { it.categoryId })
+        return Tags(
+            stimulus = toTags(dao.stimulusBoardsOfTopic(topicId)),
+            question = toTags(dao.questionBoardsOfTopic(topicId)),
+            categories = categories,
+            stimulusCategories = stimulusCategories,
+        )
     }
 
     private fun tagRows(tags: List<BoardTag>): List<NewTagRow> = tags.map { NewTagRow(newId(), it.boardCode, it.year) }
@@ -658,6 +683,7 @@ class TypeCqQuestionRepositoryImpl(
                         )
                     },
                 stimulusBoards = first.stimulusId?.let { tags.stimulus[it] }.orEmpty(),
+                stimulusCategoryIds = first.stimulusId?.let { tags.stimulusCategories[it] }.orEmpty(),
                 referenceText = first.referenceText.orEmpty(),
                 unfilteredFallbackRating = list.mapNotNull { it.rating }.takeIf { it.isNotEmpty() }
                     ?.let { kotlin.math.round(it.average()).toInt() },

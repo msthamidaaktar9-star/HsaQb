@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.questionbank.app.data.local.entity.TypeCqQuestionCategoriesEntity
 import com.questionbank.app.domain.question.BoardItem
 import com.questionbank.app.domain.question.QuestionCardRules
 import com.questionbank.app.domain.question.SavedGroup
@@ -73,11 +76,27 @@ fun QuestionCard(
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onCopy: (() -> Unit)? = null,
+    categories: List<TypeCqQuestionCategoriesEntity> = emptyList(),
+    onSetStimulusCategories: ((List<String>, (Boolean) -> Unit) -> Unit)? = null,
 ) {
     val dark = LocalDarkTheme.current
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showReference by remember(group.referenceText) { mutableStateOf(false) }
+    val categoryTargetKey = group.stimulusId ?: group.subQuestions.singleOrNull()?.id.orEmpty()
+    val storedCategoryIds = if (group.stimulusId != null) {
+        group.stimulusCategoryIds
+    } else {
+        group.subQuestions.singleOrNull()?.categoryIds.orEmpty()
+    }
+    var selectedCategoryIds by remember(categoryTargetKey) { mutableStateOf(storedCategoryIds) }
+    var lastPersistedCategoryIds by remember(categoryTargetKey) { mutableStateOf(storedCategoryIds) }
+    LaunchedEffect(storedCategoryIds) {
+        if (storedCategoryIds != lastPersistedCategoryIds) {
+            lastPersistedCategoryIds = storedCategoryIds
+            selectedCategoryIds = storedCategoryIds
+        }
+    }
 
     if (confirmDelete) {
         AlertDialog(
@@ -155,8 +174,29 @@ fun QuestionCard(
                         }
                     }
                 }
-                // The stimulus-category selector is intentionally kept for the separately specified data/UI step.
-                Spacer(Modifier.weight(1f))
+                StimulusCategoryDropdown(
+                    categories = categories,
+                    selectedIds = selectedCategoryIds,
+                    enabled = onSetStimulusCategories != null,
+                    modifier = Modifier.weight(1f),
+                    onToggle = { categoryId ->
+                        val next = if (categoryId in selectedCategoryIds) {
+                            selectedCategoryIds - categoryId
+                        } else {
+                            selectedCategoryIds + categoryId
+                        }
+                        selectedCategoryIds = next
+                        onSetStimulusCategories?.invoke(next) { saved ->
+                            if (saved) {
+                                lastPersistedCategoryIds = next
+                            } else if (selectedCategoryIds == next) {
+                                // Do not roll back a newer tap while its serialized save is still pending.
+                                selectedCategoryIds = lastPersistedCategoryIds
+                            }
+                        }
+                    },
+                )
+                Spacer(Modifier.width(4.dp))
                 TypeCqRatingBadge(QuestionCardRules.rating(group))
                 if (onEdit != null || onDelete != null || onCopy != null || group.stimulusId != null) {
                     Spacer(Modifier.width(5.dp))
@@ -280,6 +320,73 @@ fun QuestionCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StimulusCategoryDropdown(
+    categories: List<TypeCqQuestionCategoriesEntity>,
+    selectedIds: List<String>,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onToggle: (String) -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    var expanded by remember { mutableStateOf(false) }
+    val names = selectedIds.mapNotNull { id -> categories.firstOrNull { it.categoryId == id }?.name }
+    val label = names.joinToString(", ")
+    val visibleOptions = categories.filter { it.isArchived == 0L || it.categoryId in selectedIds }
+
+    Box(modifier.height(32.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight()
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.White.copy(alpha = 0.13f))
+                .clickable(enabled = enabled) { expanded = true }
+                .padding(start = 7.dp, end = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label.ifBlank { "উদ্দীপক ক্যাটাগরি" },
+                modifier = Modifier.weight(1f).horizontalScroll(scrollState),
+                color = if (label.isBlank()) Color.White.copy(alpha = 0.68f) else Color.White,
+                fontSize = 10.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text("▾", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (visibleOptions.isEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("এখনো কোনো ক্যাটাগরি নেই") },
+                    onClick = {},
+                    enabled = false,
+                )
+            }
+            visibleOptions.forEach { category ->
+                val checked = category.categoryId in selectedIds
+                // An archived category cannot be newly selected, but an existing link may be removed.
+                val itemEnabled = enabled && (category.isArchived == 0L || checked)
+                DropdownMenuItem(
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.Checkbox(
+                                checked = checked,
+                                enabled = itemEnabled,
+                                onCheckedChange = null,
+                            )
+                            Text(
+                                if (category.isArchived != 0L) "${category.name} (আর্কাইভড)" else category.name,
+                                color = if (itemEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    onClick = { if (itemEnabled) onToggle(category.categoryId) },
+                    enabled = itemEnabled,
+                )
             }
         }
     }

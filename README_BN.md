@@ -1,14 +1,14 @@
-# বর্তমান সোর্স প্যাকেজ — v1.72 Phase 3 Seed Baseline (28 Nov 2026)
+# সর্বশেষ সোর্স প্রার্থী — Step 3 / B2 (২৮ নভেম্বর ২০২৬)
 
-**সক্রিয় পরিকল্পনা:** `PROJECT_PLAN_v1_72_PHASE3_SEED_BASELINE.txt`। Built-in board seed version marker এবং populated-v1 compatibility test source যোগ হয়েছে। Phase 3 এখনও **PARTIAL**; প্রকৃত schema migration path, Room Migration execution এবং interrupted-migration recovery test বাকি। মালিকের নিশ্চিত করা CI ও Instrumented Test ফল ইনপুট ZIP-এর জন্য; v1.72 পরিবর্তিত সোর্সের CI/Gradle test পুনরায় চালাতে হবে। এই পরিবেশে Gradle 8.14.3 ডাউনলোড `services.gradle.org` DNS ব্যর্থতায় আটকে গেছে। বিস্তারিত `docs/Phase3_Seed_Baseline_Report_v1_72.md`।
+এই source update-এ Type CQ কার্ডের **উদ্দীপক ক্যাটাগরি Dropdown** এবং আলাদা stimulus-category link যোগ হয়েছে। Version: **0.2.46-stimulus-categories (code 51)**। বিস্তারিত `CHANGELOG_STIMULUS_CATEGORIES_BN.md` এবং `BUILD_STATUS.txt`।
+
+Room database version 1 থেকে 2 হয়েছে। পুরোনো install-এর data `MIGRATION_1_2` দিয়ে রেখে নতুন link table তৈরি হবে; test-data reset বা database wipe করা হয়নি। Schema v1-এর পুরোনো backup-এর identity hash বর্তমান v2 restore-এর সঙ্গে মিলবে না; নতুন v2 backup তৈরি করতে হবে।
+
+**যাচাই সীমাবদ্ধতা:** Source ও SQLite DDL statically rechecked; Gradle/KSP, Kotlin compile, unit/instrumentation test, APK build এবং phone UI test এই environment-এ চালানো হয়নি। Room schema export `2.json` KSP build থেকে তৈরি করা বাকি। এই ZIP-কে build-verified বা production-ready ধরা যাবে না।
 
 ---
 
-## পূর্ববর্তী আপডেট — Profile Category Management (22 Nov 2026)
-
-এই সোর্স প্যাকেজে Profile থেকে প্রশ্নপত্রের ক্যাটাগরি পরিচালনা যোগ করা হয়েছে: ক্যাটাগরি তৈরি/নাম সম্পাদনা/রিঅর্ডার, ক্যাটাগরি ও প্রশ্নপত্রে multi-select এবং delete। ক্যাটাগরি মুছলে তার ভেতরের সব প্রশ্নপত্র ও snapshot data মুছে যায়; মূল Type CQ / Chapter CQ source question অক্ষত থাকে। `অশ্রেণীবদ্ধ` স্থায়ী এবং restore/open-এর সময় duplicate variant merge করে একটিমাত্র system category রাখা হয়। Version: **0.2.45-profile-categories (code 50)**। বিস্তারিত `CHANGELOG_PROFILE_CATEGORIES_BN.md`।
-
-**যাচাই সীমাবদ্ধতা:** SQLite schema/runtime installer, duplicate repair ও delete cascade Python SQLite-এ যাচাই করা হয়েছে। Gradle 8.14.3 ডাউনলোডে `services.gradle.org` DNS/network ব্যর্থ হওয়ায় Android Gradle compile/test/APK build এবং device UI test সেই আপডেটে সম্পন্ন হয়নি।
+# v1.71: CI compile errors fixed (compilefix2), plan: PROJECT_PLAN_v1_71_COMPILEFIX_CI.txt, not yet re-run.
 
 # সর্বশেষ সোর্স প্রার্থী — v1.70 (Phase 0–16, source-only)
 

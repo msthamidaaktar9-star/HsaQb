@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -43,6 +44,7 @@ import com.questionbank.app.data.local.entity.TypeCqQuestionsEntity
 import com.questionbank.app.data.local.entity.TypeCqSolutionPartsEntity
 import com.questionbank.app.data.local.entity.TypeCqStimuliEntity
 import com.questionbank.app.data.local.entity.TypeCqStimulusBoardsEntity
+import com.questionbank.app.data.local.entity.TypeCqStimulusCategoryLinksEntity
 import com.questionbank.app.data.local.entity.TypeCqStimulusImagesEntity
 import com.questionbank.app.data.local.entity.TypeCqSubjectsEntity
 import com.questionbank.app.data.local.entity.TypeCqTopicsEntity
@@ -81,11 +83,12 @@ import com.questionbank.app.data.local.entity.TypeCqTopicsEntity
         TypeCqSolutionPartsEntity::class,
         TypeCqStimuliEntity::class,
         TypeCqStimulusBoardsEntity::class,
+        TypeCqStimulusCategoryLinksEntity::class,
         TypeCqStimulusImagesEntity::class,
         TypeCqSubjectsEntity::class,
         TypeCqTopicsEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class QuestionBankDatabase : RoomDatabase() {
@@ -101,8 +104,28 @@ abstract class QuestionBankDatabase : RoomDatabase() {
     abstract fun mediaDataDao(): com.questionbank.app.data.local.dao.MediaDataDao
 
     companion object {
+        /** Adds the separate stimulus-to-category relation without changing the existing question-category links. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    """CREATE TABLE IF NOT EXISTS type_cq_stimulus_category_links (
+                        stimulus_id TEXT NOT NULL,
+                        category_id TEXT NOT NULL,
+                        assigned_at INTEGER NOT NULL,
+                        PRIMARY KEY(stimulus_id, category_id),
+                        FOREIGN KEY(stimulus_id) REFERENCES type_cq_stimuli(stimulus_id) ON UPDATE CASCADE ON DELETE CASCADE,
+                        FOREIGN KEY(category_id) REFERENCES type_cq_question_categories(category_id) ON UPDATE CASCADE ON DELETE RESTRICT
+                    )""".trimIndent()
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS idx_type_cq_stimulus_category_links_category " +
+                        "ON type_cq_stimulus_category_links(category_id, stimulus_id)"
+                )
+            }
+        }
+
         /**
-         * Room owns the 35 ordinary application tables. FTS virtual tables and
+         * Room owns the 36 ordinary application tables. FTS virtual tables and
          * canonical triggers are installed separately because FTS shadow tables
          * are SQLite-managed objects and must not be Room @Entity declarations.
          */
@@ -115,13 +138,13 @@ abstract class QuestionBankDatabase : RoomDatabase() {
             CanonicalDatabaseObjects.statements.forEach { statement -> connection.execSQL(statement) }
             SeedData.statements.forEach { statement -> connection.execSQL(statement) }
             SeedData.boardStatements.forEach { statement -> connection.execSQL(statement) }
-            connection.execSQL(SeedData.boardCatalogVersionStatement(System.currentTimeMillis()))
         }
 
         fun create(context: Context): QuestionBankDatabase =
             Room.databaseBuilder(context, QuestionBankDatabase::class.java, "QuestionBank.db")
                 .setDriver(BundledSQLiteDriver())
                 .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+                .addMigrations(MIGRATION_1_2)
                 .addCallback(CANONICAL_OBJECTS_CALLBACK)
                 .build()
     }

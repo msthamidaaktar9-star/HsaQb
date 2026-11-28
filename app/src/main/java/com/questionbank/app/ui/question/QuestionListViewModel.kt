@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** What the search shows. [Idle] = the search text is empty, so the normal list is shown. */
 sealed interface SearchUiState {
@@ -80,6 +82,9 @@ class QuestionListViewModel(
         private set
     var deleteMessage by mutableStateOf("")
         private set
+
+    /** Keeps rapid optimistic card-category toggles in the same order they were tapped. */
+    private val stimulusCategorySaveMutex = Mutex()
 
     @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
     val searchState: StateFlow<SearchUiState> = combine(
@@ -137,6 +142,35 @@ class QuestionListViewModel(
         viewModelScope.launch {
             deleteMessage = if (repository.deleteGroups(topicId, keys)) "${keys.size} টি সম্পূর্ণ প্রশ্ন কার্ড মুছে ফেলা হয়েছে।" else
                 "নির্বাচিত কার্ডগুলোর কোনোটি সংরক্ষিত প্রশ্নপত্রে ব্যবহৃত বা আর উপলভ্য থাকায় পুরো নির্বাচন মুছে ফেলা যায়নি।"
+        }
+    }
+
+    fun setStimulusCategories(
+        group: SavedGroup,
+        categoryIds: List<String>,
+        onResult: (Boolean) -> Unit,
+    ) {
+        val singleQuestionId = if (group.stimulusId == null) {
+            group.subQuestions.singleOrNull()?.id
+        } else {
+            null
+        }
+        if (group.stimulusId == null && singleQuestionId == null) {
+            deleteMessage = "এই কার্ডের ক্যাটাগরি পরিবর্তন করা যায়নি।"
+            onResult(false)
+            return
+        }
+        viewModelScope.launch {
+            val saved = stimulusCategorySaveMutex.withLock {
+                repository.setStimulusCategories(
+                    topicId = topicId,
+                    stimulusId = group.stimulusId,
+                    singleQuestionId = singleQuestionId,
+                    categoryIds = categoryIds,
+                )
+            }
+            if (!saved) deleteMessage = "ক্যাটাগরি সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।"
+            onResult(saved)
         }
     }
 

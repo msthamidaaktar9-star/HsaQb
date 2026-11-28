@@ -13,6 +13,7 @@ import com.questionbank.app.data.local.entity.TypeCqStimuliEntity
 import com.questionbank.app.data.local.entity.TypeCqStimulusBoardsEntity
 import com.questionbank.app.data.local.entity.TypeCqSolutionPartsEntity
 import com.questionbank.app.data.local.entity.TypeCqQuestionCategoryLinksEntity
+import com.questionbank.app.data.local.entity.TypeCqStimulusCategoryLinksEntity
 import com.questionbank.app.data.local.entity.TypeCqStimulusImagesEntity
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -235,11 +236,75 @@ abstract class TypeCqQuestionDao {
     @Query("SELECT * FROM type_cq_question_category_links WHERE question_id IN (SELECT question_id FROM type_cq_questions WHERE topic_id = :topicId) ORDER BY question_id, assigned_at, category_id")
     abstract suspend fun categoryLinksOfTopic(topicId: String): List<TypeCqQuestionCategoryLinksEntity>
 
+    @Query("SELECT COUNT(*) FROM type_cq_question_categories WHERE category_id = :categoryId")
+    abstract suspend fun categoryExists(categoryId: String): Int
+
+    @Query("SELECT * FROM type_cq_stimulus_category_links WHERE stimulus_id IN (:ids) ORDER BY stimulus_id, assigned_at, category_id")
+    abstract suspend fun stimulusCategoryLinksIn(ids: List<String>): List<TypeCqStimulusCategoryLinksEntity>
+
+    @Query("SELECT * FROM type_cq_stimulus_category_links WHERE stimulus_id IN (SELECT stimulus_id FROM type_cq_stimuli WHERE topic_id = :topicId) ORDER BY stimulus_id, assigned_at, category_id")
+    abstract suspend fun stimulusCategoryLinksOfTopic(topicId: String): List<TypeCqStimulusCategoryLinksEntity>
+
+    @Query("SELECT category_id FROM type_cq_stimulus_category_links WHERE stimulus_id = :stimulusId ORDER BY assigned_at, category_id")
+    abstract suspend fun stimulusCategoryIdsFor(stimulusId: String): List<String>
+
+    @Query("SELECT COUNT(*) FROM type_cq_questions WHERE question_id = :questionId AND topic_id = :topicId AND stimulus_id IS NULL")
+    abstract suspend fun countSingleQuestion(questionId: String, topicId: String): Int
+
+    @Insert
+    abstract suspend fun insertStimulusCategoryLink(row: TypeCqStimulusCategoryLinksEntity)
+
+    @Query("DELETE FROM type_cq_stimulus_category_links WHERE stimulus_id = :stimulusId")
+    abstract suspend fun deleteStimulusCategories(stimulusId: String)
+
+    @Query("SELECT category_id FROM type_cq_question_category_links WHERE question_id = :questionId ORDER BY assigned_at, category_id")
+    abstract suspend fun questionCategoryIdsFor(questionId: String): List<String>
+
     @Insert
     abstract suspend fun insertCategoryLink(row: TypeCqQuestionCategoryLinksEntity)
 
     @Query("DELETE FROM type_cq_question_category_links WHERE question_id = :questionId")
     abstract suspend fun deleteQuestionCategories(questionId: String)
+
+    /** Replaces the category links of a stimulus card, or the sole question of a stimulus-less card, atomically. */
+    @Transaction
+    open suspend fun replaceCardCategories(
+        topicId: String,
+        stimulusId: String?,
+        singleQuestionId: String?,
+        categoryIds: List<String>,
+        now: Long,
+    ): Boolean {
+        if (topicId.isBlank() || categoryIds.any(String::isBlank) || categoryIds.distinct().size != categoryIds.size) return false
+        if (stimulusId != null) {
+            if (singleQuestionId != null || countStimulus(stimulusId, topicId) != 1) return false
+            val previous = stimulusCategoryIdsFor(stimulusId).toSet()
+            if (categoryIds.any { categoryExists(it) == 0 || (activeCategory(it) == 0 && it !in previous) }) return false
+            deleteStimulusCategories(stimulusId)
+            categoryIds.forEachIndexed { index, categoryId ->
+                insertStimulusCategoryLink(TypeCqStimulusCategoryLinksEntity(stimulusId, categoryId, now + index))
+            }
+            check(stimulusCategoryIdsFor(stimulusId).toSet() == categoryIds.toSet()) {
+                "Stimulus category links failed read-back"
+            }
+            check(touchStimulus(stimulusId, now) == 1) { "Stimulus row was not touched after category update" }
+            return true
+        }
+
+        val questionId = singleQuestionId?.takeIf(String::isNotBlank) ?: return false
+        if (countSingleQuestion(questionId, topicId) != 1) return false
+        val previous = questionCategoryIdsFor(questionId).toSet()
+        if (categoryIds.any { categoryExists(it) == 0 || (activeCategory(it) == 0 && it !in previous) }) return false
+        deleteQuestionCategories(questionId)
+        categoryIds.forEachIndexed { index, categoryId ->
+            insertCategoryLink(TypeCqQuestionCategoryLinksEntity(questionId, categoryId, now + index))
+        }
+        check(questionCategoryIdsFor(questionId).toSet() == categoryIds.toSet()) {
+            "Single-question category links failed read-back"
+        }
+        check(touchQuestion(questionId, now) == 1) { "Question row was not touched after category update" }
+        return true
+    }
 
     @Query("SELECT question_type_id FROM type_cq_questions WHERE question_id = :questionId LIMIT 1")
     abstract suspend fun questionTypeOf(questionId: String): String?
@@ -528,12 +593,14 @@ abstract class TypeCqQuestionDao {
         draftKey: String,
         editorDraftKey: String? = null,
         stimulusImageRows: List<NewStimulusImageRow> = emptyList(),
+        stimulusCategoryIds: List<String> = emptyList(),
     ): Boolean {
         if (topicId.isBlank() || countTopic(topicId) == 0) return false
         if (items.map { it.label }.distinct().size != items.size) return false
         if (items.any { activeQuestionTypeExists(it.typeId) == 0 }) return false
         if (items.any { item -> item.categoryIds.any(String::isBlank) || item.categoryIds.distinct().size != item.categoryIds.size || item.categoryIds.any { activeCategory(it) == 0 } }) return false
-        if (stimulusId == null && stimulusImageRows.isNotEmpty()) return false
+        if (stimulusId == null && (stimulusImageRows.isNotEmpty() || stimulusCategoryIds.isNotEmpty())) return false
+        if (stimulusCategoryIds.any(String::isBlank) || stimulusCategoryIds.distinct().size != stimulusCategoryIds.size || stimulusCategoryIds.any { categoryExists(it) == 0 }) return false
         if (stimulusImageRows.any { it.imageId.isBlank() || it.placement !in setOf("TOP", "BOTTOM") || imageExistsForQuestion(it.imageId) == 0 }) return false
         if (items.any { item -> item.orderedSolutionParts.any { part ->
                 part.partType !in setOf("TEXT", "IMAGE") ||
@@ -543,6 +610,9 @@ abstract class TypeCqQuestionDao {
         if (stimulusId != null) {
             insertStimulus(TypeCqStimuliEntity(stimulusId, topicId, stimulusText, stimulusRating?.toLong(), referenceText, now, now))
             writeStimulusTags(stimulusId, stimulusTags)
+            stimulusCategoryIds.forEachIndexed { index, categoryId ->
+                insertStimulusCategoryLink(TypeCqStimulusCategoryLinksEntity(stimulusId, categoryId, now + index))
+            }
             stimulusImageRows.sortedWith(compareBy<NewStimulusImageRow> { it.position }.thenBy { it.imageId }).forEachIndexed { index, row ->
                 insertStimulusImageLink(TypeCqStimulusImagesEntity(stimulusId, row.imageId, index.toLong(), row.placement))
             }
@@ -600,6 +670,7 @@ abstract class TypeCqQuestionDao {
         )
         val categoriesByQuestion = categoryLinksIn(items.map { it.id }).groupBy({ it.questionId }, { it.categoryId })
         val categoriesMatch = items.all { item -> categoriesByQuestion[item.id].orEmpty().toSet() == item.categoryIds.toSet() }
+        val stimulusCategoriesMatch = stimulusId == null || stimulusCategoryIdsFor(stimulusId).toSet() == stimulusCategoryIds.toSet()
         val stimulusImagesMatch = stimulusId == null || stimulusImagesFor(stimulusId).map { Triple(it.imageId, it.placement, it.position) } ==
             stimulusImageRows.sortedWith(compareBy<NewStimulusImageRow> { it.position }.thenBy { it.imageId }).mapIndexed { index, it -> Triple(it.imageId, it.placement, index.toLong()) }
         val insertLog = com.questionbank.app.EditorLog
@@ -625,11 +696,14 @@ abstract class TypeCqQuestionDao {
         logCheck("categories", categoriesMatch) {
             items.joinToString(" ; ") { "q=${it.id.take(8)} expected=${it.categoryIds.sorted()} stored=${categoriesByQuestion[it.id].orEmpty().sorted()}" }
         }
+        logCheck("stimulus categories", stimulusCategoriesMatch) {
+            "expected=${stimulusCategoryIds.sorted()} stored=${stimulusId?.let { stimulusCategoryIdsFor(it).sorted() }.orEmpty()}"
+        }
         logCheck("stimulus images", stimulusImagesMatch) {
             "expected=${stimulusImageRows.sortedWith(compareBy<NewStimulusImageRow> { it.position }.thenBy { it.imageId }).mapIndexed { i, r -> "${r.imageId.take(12)}:${r.placement}#$i" }} " +
                 "stored=${stimulusId?.let { sid -> stimulusImagesFor(sid).map { "${it.imageId.take(12)}:${it.placement}#${it.position}" } }}"
         }
-        check(questionsMatch && solutionsMatch && stimulusMatch && boardsMatch && categoriesMatch && stimulusImagesMatch) {
+        check(questionsMatch && solutionsMatch && stimulusMatch && boardsMatch && categoriesMatch && stimulusCategoriesMatch && stimulusImagesMatch) {
             "Type_CQ insert read-back mismatch; transaction rolled back"
         }
         deleteMeta(draftKey)

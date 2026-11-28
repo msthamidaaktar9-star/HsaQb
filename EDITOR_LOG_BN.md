@@ -1,3 +1,5 @@
+> Step 3 note (28 Nov 2026): the ribbon-level “উদ্দীপক ক্যাটাগরি” selector is a card/repository action, not an editor field. The existing editor dropdown now explicitly says “দাগের ক্যাটাগরি”. No category names or question text are written into the editor diagnostic log by this change.
+
 # এডিটর লগ (Editor log)
 
 শুধু প্রশ্ন **তৈরি** (create) ও **এডিট** (edit) এডিটরের কাজ লেখে। অ্যাপের বাকি ট্যাপ/নেভিগেশন লগ (`activity_log.txt`) আগের মতোই আলাদা থাকে।

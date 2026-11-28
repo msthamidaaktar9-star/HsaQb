@@ -84,6 +84,8 @@ data class QuestionGroupInput(
     val stimulusImages: List<QuestionStimulusImage> = emptyList(),
     /** Complete mixed TEXT/IMAGE solution order for labels in this group; absent labels use [SubQuestionInput.solutionParts]. */
     val solutionPartsByLabel: Map<CqLabel, List<QuestionSolutionPart>> = emptyMap(),
+    /** Type CQ categories assigned to the stimulus itself; kept separate from per-question categories. */
+    val stimulusCategoryIds: List<String> = emptyList(),
 )
 
 /** Raw editor text, used for the automatic draft. Index 0..3 = ক, খ, গ, ঘ. */
@@ -171,6 +173,8 @@ data class SavedGroup(
     val unfilteredFallbackRating: Int? = null,
     /** Paper/category metadata across the complete saved group, retained for partial-search cards. */
     val paperUsages: List<PaperUsage> = emptyList(),
+    /** Category IDs linked to the stimulus; empty for a stimulus-less single-question card. */
+    val stimulusCategoryIds: List<String> = emptyList(),
 )
 
 sealed interface SaveResult {

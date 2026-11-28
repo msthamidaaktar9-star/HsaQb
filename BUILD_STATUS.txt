@@ -1,3 +1,20 @@
+QUESTIONBANK — STEP 3 / B2 STIMULUS CATEGORY IMPLEMENTATION (28 Nov 2026)
+SOURCE EDIT ONLY — NOT COMPILED / NOT TESTED / NOT DEVICE-VERIFIED
+- Input archive: QuestionBank_EditorLog_SaveFix_Full.zip (source baseline app version 0.2.45-profile-categories / code 50).
+- Output source metadata: app versionName 0.2.46-stimulus-categories / versionCode 51; Room database version 2; 36 Room entities.
+- Implemented the separate type_cq_stimulus_category_links relation, Room 1->2 migration, canonical SQL v1.2 and standalone migration SQL. Existing type_cq_question_category_links remains the per-question (“দাগের ক্যাটাগরি”) relation. Existing DB rows are not wiped by the migration.
+- Implemented the ribbon “উদ্দীপক ক্যাটাগরি” multi-select dropdown, instant persistence, selected-name horizontal scroll without scrollbar, empty placeholder and archived-category handling. Previously linked archived categories remain visible/removable but cannot be newly assigned. A stimulus-less single-question card edits that question's own category links.
+- Wired stimulusCategoryIds through QuestionGroupInput/SavedGroup, immutable editor snapshot, DAO, repository, topic-level batch load, ViewModel and list/card Compose. Duplicate-group copies stimulus links; deleting a stimulus cascades link rows; category reassign/archive moves these links too.
+- Updated Type CQ create/edit category labels to “দাগের ক্যাটাগরি”; Chapter CQ editor is unchanged. E2 filter categories are deliberately not implemented in this step.
+- Added Android integration test source for save/load/duplicate, single-question routing, archived-category rules, category reassignment and stimulus-link delete cascade; added domain tests for blank/duplicate stimulus-category IDs. Updated canonical SQL inventory and Room parity tests for v2/36 entities.
+- `app/schemas/.../2.json` is NOT yet generated: KSP/Room compilation was not available. Do not hand-create or treat the old `1.json` as the new schema.
+- Backup archive format did not change; it snapshots the full SQLite DB. Existing v1 installs should migrate through Room 1->2. Current restore compares exact Room identity hashes, so old v1 `.qbbak`/raw DB backups will not be accepted by the v2 app; make a fresh v2 backup.
+- Not completed in this step: E1 vector search icon, E2 filter changes, D bulk/clipboard workflow, C Concept feature and B10 Concept button.
+- Verification limitation: `./gradlew :app:testDebugUnitTest --no-daemon --stacktrace` stopped before Gradle startup while downloading the wrapper distribution: `java.net.UnknownHostException: services.gradle.org`. Gradle 8.14.3/dependency caches are unavailable and neither `ANDROID_HOME` nor `ANDROID_SDK_ROOT` is configured. Kotlin compile, KSP, JVM tests, instrumentation tests, APK, emulator and physical-phone acceptance remain NOT RUN.
+- SQLite validation actually run with Python sqlite3: replayed the prior canonical schema then `database/migrations/1_to_2_stimulus_category_links.sql` against representative test rows; confirmed the pre-existing per-question category link survived, the new composite-PK relation and category lookup index exist, stimulus deletion cascades its new link, and `PRAGMA foreign_key_check` returned zero rows. Replayed the full v1.2 canonical schema separately; foreign-key check also returned zero rows. This validates SQLite DDL only, not Room-generated schema or Kotlin behavior. See CHANGELOG_STIMULUS_CATEGORIES_BN.md.
+
+---
+
 QUESTION CARD DESIGN + PAPER-CATEGORY METADATA — SECOND RECHECK (28 Nov 2026)
 SOURCE EDIT ONLY — NOT COMPILED / NOT DEVICE-TESTED
 - Ribbon label is owner-approved “প্রশ্ন ১”, “প্রশ্ন ২”…; Type CQ displays the five-star Bengali rating name. Chapter CQ keeps its existing “৩★” rating text.
@@ -252,14 +269,3 @@ PROFILE CATEGORY CAREFUL RECHECK (22 Nov 2026)
 - Regression scenarios passed in Python SQLite: existing canonical row + aliases, missing canonical ID + legacy adoption, wrong canonical spelling, repeated/idempotent repair, protected-row deletion, and full paper/section/snapshot cascade while preserving source CQ questions.
 - The category row menu is shown for the permanent category, but rename/delete are disabled.
 - Gradle 8.14.3 download was retried and again failed with `UnknownHostException`; Android/Compose compile and Android tests remain unverified.
-
-PHASE 3 DATABASE BASELINE + BOARD SEED VERSIONING (28 Nov 2026)
-SOURCE UPDATE — NEW JVM TESTS WRITTEN; MODIFIED ZIP NOT YET CI-VERIFIED
-- Owner reports that CI and Instrumented Tests for the supplied input ZIP succeeded. The actual reports were not attached, so this is recorded as owner-confirmed.
-- Rechecked Phase 3 against the supplied project plan and current Room/SQL sources. Database remains Room version 1, 35 entities, identityHash 786b471dfa14c9ae4739bb81479bab25. No alternate pre-v1 schema or actual migration source version exists in the supplied files.
-- Added seed.board_catalog.version metadata tracking. Current board seed revision is 1; marker advances only after idempotent INSERT OR IGNORE board seed statements and cannot be downgraded. Existing board names/archive state and user links are retained.
-- Added a populated-v1 SQL fixture and DatabaseBootstrapCompatibilityTest for seed replay, current-v1 data retention, FTS, foreign keys and monotonic seed marker.
-- No Room Entity/table/column, canonical DDL, Room version, identity hash, schema JSON, backup format, app version or dependency change.
-- Python SQLite execution of the populated fixture against canonical SQL succeeded: Type CQ question 1, Chapter CQ question 1, paper items 2, FTS rows 1 per scope, FK violations 0.
-- New Kotlin/JVM regression tests and Android build have not yet been run against this modified source archive. Do not treat the modified ZIP as CI-verified until rerun.
-- Phase 3 remains PARTIAL: no fabricated 1->2 migration was added because no schema transition is present. A real historical schema fixture, Room Migration chain and interrupted-migration tests remain open.

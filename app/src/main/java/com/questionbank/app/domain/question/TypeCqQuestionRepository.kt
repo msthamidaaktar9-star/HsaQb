@@ -29,6 +29,14 @@ interface TypeCqQuestionRepository {
     /** One card as saved now, for the edit screen (v0.2.28). Null when it no longer exists. [groupKey] comes from [QuestionGroupKey]. */
     suspend fun loadGroup(topicId: String, groupKey: String): SavedGroup?
 
+    /** Replaces card categories immediately; for a stimulus-less card it updates the sole question's existing category links. */
+    suspend fun setStimulusCategories(
+        topicId: String,
+        stimulusId: String?,
+        singleQuestionId: String?,
+        categoryIds: List<String>,
+    ): Boolean
+
     /** Deletes one card atomically; referenced source questions may be restricted by saved paper items. */
     suspend fun deleteGroup(topicId: String, groupKey: String): Boolean
 
