@@ -8,5 +8,5 @@ CREATE TABLE IF NOT EXISTS type_cq_stimulus_category_links (
     FOREIGN KEY(stimulus_id) REFERENCES type_cq_stimuli(stimulus_id) ON UPDATE CASCADE ON DELETE CASCADE,
     FOREIGN KEY(category_id) REFERENCES type_cq_question_categories(category_id) ON UPDATE CASCADE ON DELETE RESTRICT
 );
-CREATE INDEX IF NOT EXISTS idx_type_cq_stimulus_category_links_category
+CREATE INDEX IF NOT EXISTS index_type_cq_stimulus_category_links_category_id_stimulus_id
     ON type_cq_stimulus_category_links(category_id, stimulus_id);

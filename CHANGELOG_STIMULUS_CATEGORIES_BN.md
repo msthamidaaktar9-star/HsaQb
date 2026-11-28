@@ -37,3 +37,14 @@
 - Step 3-এ E2 category filter, E1 vector search icon, D clipboard/bulk workflow, C Concept feature এবং B10 Concept button করা হয়নি।
 
 **Status: SOURCE IMPLEMENTED — NOT COMPILED / NOT TESTED / NOT DEVICE-VERIFIED.**
+
+## মাইগ্রেশন index-নাম সংশোধন (২৮ নভেম্বর ২০২৬, কোড পর্যালোচনার পর)
+
+- সমস্যা: `type_cq_stimulus_category_links`-এর index entity-তে নামহীন, তাই Room প্রত্যাশা করে `index_type_cq_stimulus_category_links_category_id_stimulus_id`। কিন্তু `MIGRATION_1_2` ও migration SQL তৈরি করছিল `idx_type_cq_stimulus_category_links_category`। Room migration-এর পর index নাম যাচাই করে, তাই v1 থেকে আপগ্রেডে "Migration didn't properly handle" ক্র্যাশ হতো। নতুন ইনস্টলে সমস্যা ছিল না।
+- সংশোধন: `QuestionBankDatabase.kt`-এর `MIGRATION_1_2` এবং `database/migrations/1_to_2_stimulus_category_links.sql`-এ নাম এখন Room-এর নামের সমান।
+- নতুন JVM টেস্ট `MigrationIndexNameTest`: Kotlin migration ও standalone SQL দুটোতেই Room-নাম আছে এবং পুরোনো `idx_` নাম নেই, তা পরীক্ষা করে। টেস্টটি এখানে চালানো যায়নি (Gradle নেই)।
+- SQLite replay (Python): v1 schema + সংশোধিত migration চালিয়ে দেখা হয়েছে, index-টি Room-নামে তৈরি হয়।
+- Canonical v1.2 SQL-এর `idx_...` নাম অপরিবর্তিত; fresh install Room-এর নামে টেবিল বানায় এবং parity test শুধু column/unique মেলায়।
+- এখনো বাকি: `2.json` generate (KSP/CI), এবং `MigrationTestHelper` দিয়ে সত্যিকারের v1 → v2 migration instrumentation test।
+
+**Status: SOURCE FIXED — NOT COMPILED / NOT TESTED / NOT DEVICE-VERIFIED.**

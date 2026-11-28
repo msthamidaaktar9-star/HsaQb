@@ -118,7 +118,7 @@ abstract class QuestionBankDatabase : RoomDatabase() {
                     )""".trimIndent()
                 )
                 connection.execSQL(
-                    "CREATE INDEX IF NOT EXISTS idx_type_cq_stimulus_category_links_category " +
+                    "CREATE INDEX IF NOT EXISTS index_type_cq_stimulus_category_links_category_id_stimulus_id " +
                         "ON type_cq_stimulus_category_links(category_id, stimulus_id)"
                 )
             }

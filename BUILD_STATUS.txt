@@ -1,3 +1,12 @@
+QUESTIONBANK — STEP 3 MIGRATION INDEX-NAME FIX (28 Nov 2026)
+SOURCE EDIT ONLY — NOT COMPILED / NOT TESTED / NOT DEVICE-VERIFIED
+- Bug found in review: MIGRATION_1_2 and database/migrations/1_to_2_stimulus_category_links.sql created index idx_type_cq_stimulus_category_links_category, but the Room entity declares an unnamed index, so Room expects index_type_cq_stimulus_category_links_category_id_stimulus_id. Room's post-migration validation would fail on upgrade from a v1 database ("Migration didn't properly handle").
+- Fix: both migration paths now create index_type_cq_stimulus_category_links_category_id_stimulus_id.
+- Added JVM test MigrationIndexNameTest (not run here). SQLite replay of v1 schema + fixed migration confirmed the Room-named index exists.
+- Still open: generate app/schemas/.../2.json via KSP/CI; add a MigrationTestHelper-based v1->v2 instrumentation test.
+
+---
+
 QUESTIONBANK — STEP 3 / B2 STIMULUS CATEGORY IMPLEMENTATION (28 Nov 2026)
 SOURCE EDIT ONLY — NOT COMPILED / NOT TESTED / NOT DEVICE-VERIFIED
 - Input archive: QuestionBank_EditorLog_SaveFix_Full.zip (source baseline app version 0.2.45-profile-categories / code 50).
