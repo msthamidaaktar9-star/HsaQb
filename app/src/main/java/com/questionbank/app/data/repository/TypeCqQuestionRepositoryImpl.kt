@@ -40,6 +40,7 @@ import com.questionbank.app.domain.question.SearchOutcome
 import com.questionbank.app.domain.question.SaveResult
 import com.questionbank.app.domain.question.SavedGroup
 import com.questionbank.app.domain.question.SavedSubQuestion
+import com.questionbank.app.domain.question.TopicPath
 import com.questionbank.app.domain.question.TypeCqQuestionRepository
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
@@ -67,6 +68,9 @@ class TypeCqQuestionRepositoryImpl(
 ) : TypeCqQuestionRepository {
 
     override fun observeTopicName(topicId: String): Flow<String?> = dao.observeTopicName(topicId)
+
+    override fun observeTopicPath(topicId: String): Flow<TopicPath?> =
+        dao.observeTopicPath(topicId).map { row -> row?.let { TopicPath(it.subjectName, it.chapterName, it.topicName) } }
 
     override fun observeGroups(topicId: String): Flow<List<SavedGroup>> =
         dao.observeByTopic(topicId).mapLatest { rows ->

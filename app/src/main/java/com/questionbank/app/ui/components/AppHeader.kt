@@ -29,6 +29,9 @@ import com.questionbank.app.ui.theme.HeaderDark
 import com.questionbank.app.ui.theme.HeaderLight
 import com.questionbank.app.ui.theme.LocalDarkTheme
 
+/** Height of the blue header bar below the status bar (Step 1 / E3: 56 → 44 dp). Shared with the search header. */
+val HEADER_HEIGHT = 44.dp
+
 /**
  * The blue header bar of every screen (design 39.3): optional back arrow, title with optional small subtitle, optional
  * action buttons on the right. The bar also fills the area behind the status bar, so content never sits under it.
@@ -45,7 +48,7 @@ fun AppHeader(
         Row(
             modifier = Modifier
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .height(44.dp)
+                .height(HEADER_HEIGHT)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -53,7 +56,7 @@ fun AppHeader(
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier.semantics { contentDescription = "পিছনে" },
-                ) { Text("←", fontSize = 22.sp, color = Color.White) }
+                ) { Text("←", fontSize = 20.sp, color = Color.White) }
             } else {
                 Spacer(Modifier.width(12.dp))
             }

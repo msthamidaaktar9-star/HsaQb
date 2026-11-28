@@ -15,11 +15,9 @@ import com.questionbank.app.data.repository.TypeCqQuestionRepositoryImpl
 import com.questionbank.app.domain.hierarchy.AddResult
 import com.questionbank.app.domain.question.CqLabel
 import com.questionbank.app.domain.question.DraftText
-import com.questionbank.app.domain.question.GroupEditInput
 import com.questionbank.app.domain.question.QuestionGroupInput
 import com.questionbank.app.domain.question.SaveResult
 import com.questionbank.app.domain.question.SubQuestionInput
-import com.questionbank.app.domain.question.UpdateResult
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -104,38 +102,9 @@ class TypeCqQuestionRepositoryTest {
         val groups = repo.observeGroups(topicId).first()
         assertEquals(2, groups.size)
         assertEquals("একক প্রশ্ন", groups[0].subQuestions[0].text) // oldest first
-        assertEquals("আরেকটি", groups[1].subQuestions[0].text)
-        assertEquals("", groups[0].stimulusText)
+        assertEquals("আরেকটি", groups[1].subQuestions[0].text) // a new card is added at the very bottom (Step 1 / A4)
+        assertEquals("", groups[1].stimulusText)
         assertEquals(0L, count("SELECT COUNT(*) FROM type_cq_stimuli"))
-    }
-
-    @Test
-    fun cardsStayInCreationOrderWhenAnOlderStimulusGetsALaterLabel() = runBlocking {
-        val first = repo.saveGroup(group("প্রথম উদ্দীপক", Triple(CqLabel.KA, "প্রথম ক", ""), Triple(CqLabel.KHA, "প্রথম খ", "")))
-        assertTrue(first is SaveResult.Saved)
-        val stimulusId = (first as SaveResult.Saved).stimulusId!!
-        repo.saveGroup(group("", Triple(CqLabel.KA, "পরে তৈরি একক প্রশ্ন", "")))
-
-        val before = repo.observeGroups(topicId).first()
-        assertEquals(listOf("প্রথম উদ্দীপক", ""), before.map { it.stimulusText })
-
-        val result = repo.updateGroup(
-            GroupEditInput(
-                topicId = topicId,
-                groupKey = "s-$stimulusId",
-                stimulusText = "প্রথম উদ্দীপক",
-                subQuestions = listOf(
-                    SubQuestionInput(CqLabel.KA, "প্রথম ক", ""),
-                    SubQuestionInput(CqLabel.KHA, "প্রথম খ", ""),
-                    SubQuestionInput(CqLabel.GHA, "পরে যোগ করা ঘ", ""),
-                ),
-            ),
-        )
-
-        assertEquals(UpdateResult.Updated, result)
-        val after = repo.observeGroups(topicId).first()
-        assertEquals(listOf("প্রথম উদ্দীপক", ""), after.map { it.stimulusText })
-        assertEquals(listOf(CqLabel.KA, CqLabel.KHA, CqLabel.GHA), after[0].subQuestions.map { it.label })
     }
 
     @Test

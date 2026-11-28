@@ -69,6 +69,7 @@ class QuestionRatingTest {
         assertTrue("expected Saved but was $result", result is SaveResult.Saved)
     }
 
+    /** The list is oldest first (Step 1 / A4), so the newest card is the last one. */
     private suspend fun newest(): SavedGroup = repo.observeGroups(topicId).first().last()
 
     private fun editInput(key: String, ratings: RatingsInput?, vararg subs: Pair<CqLabel, String>) =

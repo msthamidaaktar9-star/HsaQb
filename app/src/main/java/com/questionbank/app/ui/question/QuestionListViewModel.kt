@@ -13,9 +13,8 @@ import com.questionbank.app.domain.question.BoardItem
 import com.questionbank.app.domain.question.SavedGroup
 import com.questionbank.app.domain.question.SearchOutcome
 import com.questionbank.app.domain.question.SaveResult
+import com.questionbank.app.domain.question.TopicPath
 import com.questionbank.app.domain.question.TypeCqQuestionRepository
-import com.questionbank.app.domain.hierarchy.TopicPath
-import com.questionbank.app.domain.hierarchy.TypeCqHierarchyRepository
 import com.questionbank.app.data.local.entity.TypeCqQuestionCategoriesEntity
 import com.questionbank.app.data.local.entity.TypeCqQuestionTypesEntity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,7 +50,6 @@ sealed interface SearchUiState {
 class QuestionListViewModel(
     private val topicId: String,
     private val repository: TypeCqQuestionRepository,
-    hierarchyRepository: TypeCqHierarchyRepository,
     categoriesFlow: Flow<List<TypeCqQuestionCategoriesEntity>> = flowOf(emptyList()),
     questionTypesFlow: Flow<List<TypeCqQuestionTypesEntity>> = flowOf(emptyList()),
 ) : ViewModel() {
@@ -60,7 +58,11 @@ class QuestionListViewModel(
         .map<List<SavedGroup>, List<SavedGroup>?> { it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val topicPath: StateFlow<TopicPath?> = hierarchyRepository.observeTopicPath(topicId)
+    val topicName: StateFlow<String?> = repository.observeTopicName(topicId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Step 1 / A1: subject › chapter › topic names for the breadcrumb under the header. Null until loaded. */
+    val topicPath: StateFlow<TopicPath?> = repository.observeTopicPath(topicId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** v0.2.30c-2: the board names for the chips on the cards. */

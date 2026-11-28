@@ -1,3 +1,10 @@
+TYPE CQ WINDOW - STEP 1 (28 Nov 2026) - SOURCE EDIT ONLY, NOT COMPILED / NOT DEVICE-TESTED
+- Version 0.2.46-typecq-step1 (code 51). Details: CHANGES_TYPECQ_STEP1.txt.
+- A3 "+QA" button; A4 new cards at the bottom (ORDER BY sort_order ASC); A2 selected/total CARD count row; A1 breadcrumb subject > chapter > topic (shared ui/components/Breadcrumb.kt); E4 small gap; E3 header 44 dp and compact bottom bar 54 dp (all screens).
+- No Room entity / schema / canonical SQL change (one new read-only @Query: observeTopicPath).
+- Old sort / select all / delete selected controls are kept as a TEMPORARY compact row until Step 4.
+- Tests changed: QuestionListLogicTest (unit); instrumented tests that assumed "newest first" now assume "oldest first" (QuestionEditTest, QuestionEditDraftTest, QuestionRatingTest, QuestionBoardTest, QuestionSearchTest, TypeCqQuestionRepositoryTest). None were run here.
+
 SETTINGS PAGE + READING-TEXT SPACING (22 Nov 2026) - SOURCE EDIT ONLY, NOT COMPILED / NOT DEVICE-TESTED
 - Profile tab has a new "Settings" card with a button opening a new Settings page (route profile/settings). The old "text size" card was MOVED there (same behaviour, 12-28, default 16, body text only).
 - Four options, each with minus / plus / default: (1) line spacing 100-200 percent of the font size, step 5, default 118 (old fixed 1.18); (2) "<br>" gap 0-24 dp, default 4 (new; was 0); (3) display-formula ($$...$$) gap 0-24 dp, default 2 (old fixed 2dp); (4) body font size. A live sample sits at the top of the page.

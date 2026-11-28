@@ -15,6 +15,9 @@ enum class CqLabel(val letter: String, val typeId: String, val typeCode: String,
     }
 }
 
+/** Subject › chapter › topic ("type") names of the open question list; the breadcrumb of the Type CQ window. */
+data class TopicPath(val subjectName: String, val chapterName: String, val topicName: String)
+
 /** What the person typed for one sub-question (raw, not yet cleaned). */
 data class SubQuestionInput(
     val label: CqLabel,

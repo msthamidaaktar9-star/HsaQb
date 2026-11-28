@@ -1,3 +1,9 @@
+# সর্বশেষ আপডেট — Type CQ উইন্ডো, ধাপ ১ (28 Nov 2026)
+
+Version **0.2.46-typecq-step1 (code 51)**: +QA বাটন, নতুন প্রশ্ন সবার নিচে, নির্বাচিত/মোট কার্ড-সংখ্যার সারি, ব্রেডক্রাম্ব, ছোট হেডার ও নিচের বার। বিস্তারিত `CHANGES_TYPECQ_STEP1.txt`। **এখনো compile/test/ডিভাইসে চালানো হয়নি।**
+
+---
+
 # সর্বশেষ আপডেট — Profile Category Management (22 Nov 2026)
 
 এই সোর্স প্যাকেজে Profile থেকে প্রশ্নপত্রের ক্যাটাগরি পরিচালনা যোগ করা হয়েছে: ক্যাটাগরি তৈরি/নাম সম্পাদনা/রিঅর্ডার, ক্যাটাগরি ও প্রশ্নপত্রে multi-select এবং delete। ক্যাটাগরি মুছলে তার ভেতরের সব প্রশ্নপত্র ও snapshot data মুছে যায়; মূল Type CQ / Chapter CQ source question অক্ষত থাকে। `অশ্রেণীবদ্ধ` স্থায়ী এবং restore/open-এর সময় duplicate variant merge করে একটিমাত্র system category রাখা হয়। Version: **0.2.45-profile-categories (code 50)**। বিস্তারিত `CHANGELOG_PROFILE_CATEGORIES_BN.md`।

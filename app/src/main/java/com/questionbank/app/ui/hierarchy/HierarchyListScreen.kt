@@ -291,7 +291,6 @@ private fun NameDialog(
     )
 }
 
-
 @Composable
 private fun HierarchyCard(
     serial: Int,
