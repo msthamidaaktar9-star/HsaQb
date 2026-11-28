@@ -238,3 +238,19 @@ Date: 20 November 2026
 1. Repository writes reject negative, NaN and infinite per-item/declared paper marks.
 2. Paper validation reports non-finite values and excludes them from the computed total.
 3. No database schema, table, Room Entity or database version is changed.
+
+## ADR-022 — Versioned built-in board seed catalog (Phase 3, 28 November 2026)
+
+**Status: SOURCE IMPLEMENTED; owner review may overrule the policy.**
+
+1. The built-in board catalog has its own positive integer seed revision, independent of the Android app version and Room schema version.
+2. Current revision is `1`, recorded as JSON integer in `app_metadata` under `seed.board_catalog.version`.
+3. Built-in board statements remain `INSERT OR IGNORE`; they are deliberately re-entrant on database create/open and after restore. The revision marker is advanced only after all board seed INSERT statements run.
+4. The revision marker is monotonic. Replaying the same version is a no-op; an older app cannot downgrade a higher value.
+5. Seed replay never overwrites existing board rows. Existing board names and archive state are user data and must be preserved. Existing board IDs/codes are stable identifiers and must not be renamed or reused for a different board.
+6. A future built-in catalog change must add stable code entries and increment the seed revision. It must not be represented as a Room schema migration unless the database structure itself changes.
+7. This decision does not authorize a no-op Room migration or a Room version bump. Current schema stays version 1 until a real structural schema change is approved.
+
+Rationale: `board_catalog` and `app_metadata` already exist in the current schema. The seed revision therefore needs no Entity, table or column change and can safely converge older v1 databases without rewriting user-customized catalog rows.
+
+Test boundary: the populated-v1 bootstrap test checks the seed replay and data preservation. It is not evidence of a Room `Migration(1, 2)` path or interrupted migration recovery.

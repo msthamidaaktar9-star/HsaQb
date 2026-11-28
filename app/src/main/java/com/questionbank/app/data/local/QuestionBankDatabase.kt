@@ -115,6 +115,7 @@ abstract class QuestionBankDatabase : RoomDatabase() {
             CanonicalDatabaseObjects.statements.forEach { statement -> connection.execSQL(statement) }
             SeedData.statements.forEach { statement -> connection.execSQL(statement) }
             SeedData.boardStatements.forEach { statement -> connection.execSQL(statement) }
+            connection.execSQL(SeedData.boardCatalogVersionStatement(System.currentTimeMillis()))
         }
 
         fun create(context: Context): QuestionBankDatabase =

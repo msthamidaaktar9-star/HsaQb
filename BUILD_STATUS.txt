@@ -252,3 +252,14 @@ PROFILE CATEGORY CAREFUL RECHECK (22 Nov 2026)
 - Regression scenarios passed in Python SQLite: existing canonical row + aliases, missing canonical ID + legacy adoption, wrong canonical spelling, repeated/idempotent repair, protected-row deletion, and full paper/section/snapshot cascade while preserving source CQ questions.
 - The category row menu is shown for the permanent category, but rename/delete are disabled.
 - Gradle 8.14.3 download was retried and again failed with `UnknownHostException`; Android/Compose compile and Android tests remain unverified.
+
+PHASE 3 DATABASE BASELINE + BOARD SEED VERSIONING (28 Nov 2026)
+SOURCE UPDATE — NEW JVM TESTS WRITTEN; MODIFIED ZIP NOT YET CI-VERIFIED
+- Owner reports that CI and Instrumented Tests for the supplied input ZIP succeeded. The actual reports were not attached, so this is recorded as owner-confirmed.
+- Rechecked Phase 3 against the supplied project plan and current Room/SQL sources. Database remains Room version 1, 35 entities, identityHash 786b471dfa14c9ae4739bb81479bab25. No alternate pre-v1 schema or actual migration source version exists in the supplied files.
+- Added seed.board_catalog.version metadata tracking. Current board seed revision is 1; marker advances only after idempotent INSERT OR IGNORE board seed statements and cannot be downgraded. Existing board names/archive state and user links are retained.
+- Added a populated-v1 SQL fixture and DatabaseBootstrapCompatibilityTest for seed replay, current-v1 data retention, FTS, foreign keys and monotonic seed marker.
+- No Room Entity/table/column, canonical DDL, Room version, identity hash, schema JSON, backup format, app version or dependency change.
+- Python SQLite execution of the populated fixture against canonical SQL succeeded: Type CQ question 1, Chapter CQ question 1, paper items 2, FTS rows 1 per scope, FK violations 0.
+- New Kotlin/JVM regression tests and Android build have not yet been run against this modified source archive. Do not treat the modified ZIP as CI-verified until rerun.
+- Phase 3 remains PARTIAL: no fabricated 1->2 migration was added because no schema transition is present. A real historical schema fixture, Room Migration chain and interrupted-migration tests remain open.
