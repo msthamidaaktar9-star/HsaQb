@@ -1,7 +1,13 @@
-*.iml
-.gradle/
-/local.properties
-/.idea/
+# Keep user-supplied APK/ZIP out of version control unless intentionally included.
+input/*
+!input/README.md
+!input/*.apk
+!input/*.zip
+
+# Generated output
+build/
+output/
+*.jadx.kts
 .DS_Store
-/build/
-**/build/
+__pycache__/
+*.pyc
