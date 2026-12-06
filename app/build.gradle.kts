@@ -50,7 +50,7 @@ android {
     }
 }
 
-val composeBom = "2026.11.01"
+val composeBom = "2026.12.00"
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:$composeBom"))
