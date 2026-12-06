@@ -39,7 +39,7 @@ The workflow also runs for pull requests and can be started manually from **Acti
 
 ## Local build
 
-Requirements: Android Studio with Android SDK Platform 36, JDK 17, and internet access for the first dependency download.
+Requirements: Android Studio with Android SDK Platform 37.1, JDK 17, and internet access for the first dependency download.
 
 ```bash
 ./gradlew assembleDebug
@@ -68,10 +68,10 @@ A failed test does not prevent report and log artifacts from being uploaded. If 
 ## Tech stack
 
 - Kotlin 2.5.0
-- Android Gradle Plugin 9.4.1 / Gradle 9.6.0 / JDK 17
+- Android Gradle Plugin 9.4.0 / Gradle 9.6.0 / JDK 17
 - Jetpack Compose + Material 3
 - SQLiteOpenHelper (local database; no remote database)
-- JUnit 4 unit tests and AndroidX Compose/Espresso/UIAutomator instrumented tests
+- JUnit 4 unit tests and AndroidX Compose/Espresso instrumented tests
 
 Dependency versions are pinned, not dynamic. Upgrade them deliberately after checking their official compatibility notes.
 

@@ -55,7 +55,7 @@ Run শেষ হলে Repository → **Actions** → সর্বশেষ `Mi
 
 ## Local Build
 
-প্রয়োজন: Android Studio, Android SDK Platform 36, JDK 17। প্রথমবার Gradle ও dependency ডাউনলোডে Internet লাগবে।
+প্রয়োজন: Android Studio, Android SDK Platform 37.1, JDK 17। প্রথমবার Gradle ও dependency ডাউনলোডে Internet লাগবে।
 
 ```bash
 ./gradlew assembleDebug

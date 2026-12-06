@@ -74,11 +74,19 @@ class MindNestDatabase(context: Context, databaseName: String = DATABASE_NAME) :
     fun createMap(title: String): Long {
         val cleanTitle = title.trim().ifBlank { "Untitled mind map" }
         val now = System.currentTimeMillis()
-        val id = writableDatabase.insertOrThrow("mind_maps", null, ContentValues().apply {
-            put("title", cleanTitle); put("created_at", now); put("updated_at", now)
-        })
-        addTopic(id, null, cleanTitle, "", "#E9DDFB")
-        return id
+        val db = writableDatabase
+        // The map row and its root topic are created together, so a failure never leaves an empty map behind.
+        db.beginTransaction()
+        try {
+            val id = db.insertOrThrow("mind_maps", null, ContentValues().apply {
+                put("title", cleanTitle); put("created_at", now); put("updated_at", now)
+            })
+            addTopic(id, null, cleanTitle, "", "#E9DDFB")
+            db.setTransactionSuccessful()
+            return id
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun renameMap(id: Long, title: String) {
@@ -102,10 +110,20 @@ class MindNestDatabase(context: Context, databaseName: String = DATABASE_NAME) :
     } }
 
     fun addTopic(mapId: Long, parentId: Long?, title: String, note: String = "", color: String = "#E9DDFB"): Long {
-        val nextOrder = readableDatabase.rawQuery(
-            "SELECT COALESCE(MAX(sort_order),-1)+1 FROM topics WHERE map_id=? AND parent_id IS ?",
-            arrayOf(mapId.toString(), parentId?.toString())
-        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        // rawQuery() throws IllegalArgumentException for a null bind value, so a root topic
+        // (parentId == null) needs its own "IS NULL" query instead of binding null.
+        val cursor = if (parentId == null) {
+            readableDatabase.rawQuery(
+                "SELECT COALESCE(MAX(sort_order),-1)+1 FROM topics WHERE map_id=? AND parent_id IS NULL",
+                arrayOf(mapId.toString())
+            )
+        } else {
+            readableDatabase.rawQuery(
+                "SELECT COALESCE(MAX(sort_order),-1)+1 FROM topics WHERE map_id=? AND parent_id=?",
+                arrayOf(mapId.toString(), parentId.toString())
+            )
+        }
+        val nextOrder = cursor.use { if (it.moveToFirst()) it.getInt(0) else 0 }
         return writableDatabase.insertOrThrow("topics", null, ContentValues().apply {
             put("map_id", mapId)
             if (parentId == null) putNull("parent_id") else put("parent_id", parentId)
@@ -183,6 +201,8 @@ class MindNestDatabase(context: Context, databaseName: String = DATABASE_NAME) :
         else { writableDatabase.update("sheets", values, "id=?", arrayOf(id.toString())); id }
     }
 
+    fun deleteSheet(id: Long) { writableDatabase.delete("sheets", "id=?", arrayOf(id.toString())) }
+
     fun exportBackup(): String {
         val root = JSONObject().put("format", "mindnest-backup").put("schemaVersion", 1)
             .put("exportedAt", System.currentTimeMillis())
@@ -215,7 +235,7 @@ class MindNestDatabase(context: Context, databaseName: String = DATABASE_NAME) :
                 put("created_at", item.optLong("createdAt", System.currentTimeMillis()))
                 put("updated_at", item.optLong("updatedAt", System.currentTimeMillis()))
             }) }
-            root.optJSONArray("topics").orEmptyArray().forEach { item -> db.insertOrThrow("topics", null, ContentValues().apply {
+            orderParentsFirst(root.optJSONArray("topics").orEmptyArray()).forEach { item -> db.insertOrThrow("topics", null, ContentValues().apply {
                 put("id", item.getLong("id")); put("map_id", item.getLong("mapId"))
                 if (item.isNull("parentId")) putNull("parent_id") else put("parent_id", item.getLong("parentId"))
                 put("title", item.getString("title")); put("note", item.optString("note"))
@@ -247,6 +267,26 @@ class MindNestDatabase(context: Context, databaseName: String = DATABASE_NAME) :
             listOf("topics", "documents", "tasks", "sheets", "mind_maps").forEach { db.delete(it, null, null) }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+    }
+
+    /**
+     * Foreign keys are checked immediately, and exported topics are sorted by sort_order, so a child can
+     * appear before its parent. Insert parents first. Topics that can never be reached from a root
+     * (dangling parent, cycle, duplicate id) are appended last so the foreign-key check rejects the whole backup.
+     */
+    private fun orderParentsFirst(items: List<JSONObject>): List<JSONObject> {
+        val childrenOf = items.groupBy { if (it.isNull("parentId")) null else it.getLong("parentId") }
+        val ordered = ArrayList<JSONObject>(items.size)
+        val placed = HashSet<JSONObject>()
+        val queue = ArrayDeque(childrenOf[null].orEmpty())
+        while (queue.isNotEmpty()) {
+            val item = queue.removeFirst()
+            if (!placed.add(item)) continue
+            ordered += item
+            queue.addAll(childrenOf[item.getLong("id")].orEmpty())
+        }
+        items.filterTo(ordered) { it !in placed }
+        return ordered
     }
 
     private fun JSONArray?.orEmptyArray(): List<JSONObject> = if (this == null) emptyList()

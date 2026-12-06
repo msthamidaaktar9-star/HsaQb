@@ -52,7 +52,7 @@ class LocalDataFeatureTest {
             db.createMap("Keep after rollback")
             val invalid = """{"format":"mindnest-backup","schemaVersion":1,"maps":[],"topics":[{"id":5,"mapId":999,"parentId":null,"title":"orphan","note":"","color":"#ffffff","sortOrder":0}]}"""
             var rejected = false
-            try { db.importBackup(invalid) } catch (_: Exception) { rejected = true }
+            try { db.importBackup(invalid) } catch (error: Exception) { rejected = true }
             assertTrue("The invalid foreign-key backup should be rejected", rejected)
             assertEquals("Keep after rollback", db.getMaps().single().title)
         } finally {
@@ -103,7 +103,7 @@ class LocalDataFeatureTest {
             db.createMap("Keep me")
             try {
                 db.importBackup("{\"format\":\"not-mindnest\"}")
-            } catch (_: IllegalArgumentException) {
+            } catch (error: IllegalArgumentException) {
                 // Expected validation failure before the import transaction starts.
             }
             assertEquals("Keep me", db.getMaps().single().title)

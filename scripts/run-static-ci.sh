@@ -28,7 +28,7 @@ run_task "Unit tests" gradle --no-daemon :app:testDebugUnitTest
 run_task "Android lint" gradle --no-daemon :app:lintDebug
 run_task "Debug APK" gradle --no-daemon :app:assembleDebug
 run_task "Instrumented test APK" gradle --no-daemon :app:assembleDebugAndroidTest
-run_task "Dependency report" bash -lc 'gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath > ci-report/dependencies-debugRuntimeClasspath.txt'
+run_task "Dependency report" bash -c 'gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath > ci-report/dependencies-debugRuntimeClasspath.txt'
 run_task "Offline policy guard" python3 scripts/offline_guard.py
 
 exit "$FAILED"

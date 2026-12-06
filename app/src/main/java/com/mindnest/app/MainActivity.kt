@@ -15,20 +15,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.weight
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
@@ -43,9 +38,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +59,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,10 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mindnest.app.data.DocumentRecord
@@ -160,7 +153,7 @@ private fun MindNestApp(database: MindNestDatabase) {
     var editingSheet by remember { mutableStateOf<SheetRecord?>(null) }
     var editorTitle by remember { mutableStateOf("") }
     var editorBody by remember { mutableStateOf("") }
-    var taskPriority by remember { mutableStateOf(2) }
+    var taskPriority by remember { mutableIntStateOf(2) }
     var taskDueDate by remember { mutableStateOf("") }
     var taskDetails by remember { mutableStateOf("") }
 
@@ -169,7 +162,7 @@ private fun MindNestApp(database: MindNestDatabase) {
             try {
                 val backup = withContext(Dispatchers.IO) { database.exportBackup() }
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(backup) }
+                    context.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter()?.use { it.write(backup) }
                         ?: error("Unable to open destination file")
                 }
                 snackbar.showSnackbar("Offline backup exported")
@@ -213,7 +206,7 @@ private fun MindNestApp(database: MindNestDatabase) {
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = {
                     NavigationBar {
-                        MainTab.values().forEach { item ->
+                        MainTab.entries.forEach { item ->
                             NavigationBarItem(
                                 selected = tab == item,
                                 onClick = { tab = item; selectedMapId = null },
@@ -376,7 +369,7 @@ private fun MapsScreen(
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { onSelectMap(null) }) { Icon(Icons.Default.ArrowBack, contentDescription = "Back to maps") }
+                IconButton(onClick = { onSelectMap(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to maps") }
                 Column {
                     Text(selectedMap.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("Tap a topic to select it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -407,7 +400,7 @@ private fun MapsScreen(
             }
             val selected = topics.firstOrNull { it.id == selectedTopicId }
             if (selected != null) {
-                Divider()
+                HorizontalDivider()
                 Text("Selected topic: ${selected.title}", fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { onEditTopic(selected) }) { Icon(Icons.Default.Edit, null); Text("Edit") }
@@ -599,4 +592,4 @@ private fun TaskEntryDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
-private fun parseColor(hex: String): Color = try { Color(android.graphics.Color.parseColor(hex)) } catch (_: Exception) { Color(0xFFE9DDFB) }
+private fun parseColor(hex: String): Color = try { Color(android.graphics.Color.parseColor(hex)) } catch (error: IllegalArgumentException) { Color(0xFFE9DDFB) }
