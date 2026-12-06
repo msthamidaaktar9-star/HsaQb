@@ -1,13 +1,7 @@
-# Keep user-supplied APK/ZIP out of version control unless intentionally included.
-input/*
-!input/README.md
-!input/*.apk
-!input/*.zip
-
-# Generated output
-build/
-output/
-*.jadx.kts
+node_modules/
 .DS_Store
-__pycache__/
-*.pyc
+Thumbs.db
+.env
+*.log
+.dist/
+dist/

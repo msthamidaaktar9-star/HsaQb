@@ -1,9 +1,0 @@
-# Extra exact navigation labels the explorer may tap (case-insensitive, one per line).
-# Add the exact tab/menu names you see in your app's screenshots, e.g. localized names.
-# Labels containing delete/purchase/export/share/etc. are still blocked by the deny-list.
-Calendar
-Tasks
-Notes
-Library
-Recent
-Favorites
