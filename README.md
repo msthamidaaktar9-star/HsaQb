@@ -29,7 +29,8 @@ Open `http://localhost:8000`. Use a local HTTP server rather than opening `index
 - Canvas pan and zoom; touch-friendly controls
 - Undo and redo
 - Multiple maps, duplicate, rename and delete
-- Local auto-save with browser storage
+- Local auto-save (IndexedDB), crash-safe flush, recovery copy for unreadable data
+- Big-map virtualised rendering
 - Import MindNest JSON, Markdown and OPML
 - Export MindNest JSON, Markdown, OPML, SVG and PNG
 - Bengali and English interface, light and dark themes
@@ -38,7 +39,7 @@ Open `http://localhost:8000`. Use a local HTTP server rather than opening `index
 
 ## Data and privacy
 
-Maps are stored in the current browser profile's `localStorage`. The app does not upload map data to a server. There is no automatic multi-device sync. Export a MindNest JSON backup before clearing browser data or changing devices.
+Maps are stored in the current browser profile's IndexedDB (large maps supported; older `localStorage` data is migrated automatically). The app does not upload map data to a server. There is no automatic multi-device sync. Export a MindNest JSON backup before clearing browser data or changing devices.
 
 ## Current limitations
 
@@ -54,6 +55,8 @@ MindNest's own code is licensed under the MIT License. Review upstream licenses 
 
 ```bash
 node --check src/core.js
+node --check src/storage.js
 node --check src/app.js
+node --check sw.js
 node --test tests/*.test.js
 ```

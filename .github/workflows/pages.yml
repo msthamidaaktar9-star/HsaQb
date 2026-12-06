@@ -36,6 +36,7 @@ jobs:
           mkdir -p dist
           cp index.html styles.css manifest.webmanifest sw.js dist/
           cp -r src assets dist/
+          sed -i "s/__BUILD__/${GITHUB_SHA::8}/" dist/sw.js
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload static site

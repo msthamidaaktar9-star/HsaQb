@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addChild, addSibling, createMap, deleteNode, findNode, getLayout,
+  addChild, addSibling, createMap, deleteNode, ensureUniqueMapId, getTaskStats, findNode, getLayout,
   mapToMarkdown, mapToOPML, normaliseMap, parseMarkdownMindMap,
   updateNode, validateMap,
 } from '../src/core.js';
@@ -108,4 +108,63 @@ test('duplicate child references and cycles are rejected', () => {
   const child = addChild(map, map.rootId, 'Child');
   map.nodes[child].children.push(map.rootId);
   assert.throws(() => validateMap(map));
+});
+
+test('renaming the root topic keeps the map title in sync', () => {
+  const map = createMap('Old');
+  updateNode(map, map.rootId, { text: 'New title' });
+  assert.equal(map.title, 'New title');
+});
+
+test('deep chains validate and delete without stack overflow', () => {
+  const map = createMap('Deep');
+  let parent = map.rootId;
+  for (let i = 0; i < 20000; i += 1) parent = addChild(map, parent, `n${i}`);
+  assert.equal(validateMap(map), true);
+  const first = map.nodes[map.rootId].children[0];
+  assert.equal(deleteNode(map, first), true);
+  assert.equal(Object.keys(map.nodes).length, 1);
+});
+
+test('imported maps cannot use __proto__ as a node id', () => {
+  const raw = JSON.parse('{"rootId":"r","nodes":{"r":{"id":"r","parentId":null,"children":["__proto__"]},"__proto__":{"id":"__proto__","parentId":"r","children":[]}}}');
+  assert.throws(() => validateMap(raw));
+});
+
+test('markdown headings become a nested hierarchy with bullets below them', () => {
+  const map = parseMarkdownMindMap('# Plan\n\n## Phase 1\n- Task A\n  - Sub A\n- Task B\n\n## Phase 2\n- Task C\n');
+  assert.equal(map.title, 'Plan');
+  const root = map.nodes[map.rootId];
+  assert.deepEqual(root.children.map((id) => map.nodes[id].text), ['Phase 1', 'Phase 2']);
+  const phase1 = map.nodes[root.children[0]];
+  assert.deepEqual(phase1.children.map((id) => map.nodes[id].text), ['Task A', 'Task B']);
+  assert.equal(map.nodes[map.nodes[phase1.children[0]].children[0]].text, 'Sub A');
+  assert.equal(map.nodes[map.nodes[root.children[1]].children[0]].text, 'Task C');
+  assert.equal(validateMap(map), true);
+});
+
+test('ensureUniqueMapId renames a colliding import and keeps a free id', () => {
+  const existing = createMap('A');
+  const clash = JSON.parse(JSON.stringify(existing));
+  const originalId = clash.id;
+  ensureUniqueMapId(clash, [existing]);
+  assert.notEqual(clash.id, originalId);
+  const fresh = createMap('B');
+  const freshId = fresh.id;
+  ensureUniqueMapId(fresh, [existing]);
+  assert.equal(fresh.id, freshId);
+});
+
+test('task stats ignore the root and count open vs done', () => {
+  const map = createMap('Root');
+  const a = addChild(map, map.rootId, 'A');
+  const b = addChild(map, map.rootId, 'B');
+  addChild(map, map.rootId, 'C');
+  updateNode(map, a, { isTask: true });
+  updateNode(map, b, { isTask: true, done: true });
+  updateNode(map, map.rootId, { isTask: true });
+  const stats = getTaskStats(map);
+  assert.equal(stats.tasks.length, 2);
+  assert.equal(stats.open, 1);
+  assert.equal(stats.done, 1);
 });

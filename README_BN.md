@@ -41,7 +41,7 @@ python -m http.server 8000
 
 ## ডেটা কোথায় থাকে?
 
-MindNest ডেটা বর্তমান browser profile-এর `localStorage`-এ রাখে। এটি স্বয়ংক্রিয়ভাবে অন্য ফোনে sync করে না। ফোন পরিবর্তনের আগে **Export → MindNest JSON** দিয়ে backup নিন, তারপর অন্য ডিভাইসে JSON import করুন। Browser data clear করলে local maps মুছে যেতে পারে।
+MindNest ডেটা বর্তমান browser profile-এর IndexedDB-তে রাখে (বড় ম্যাপ সমর্থিত; পুরনো `localStorage` ডেটা নিজে থেকেই স্থানান্তরিত হয়)। এটি স্বয়ংক্রিয়ভাবে অন্য ফোনে sync করে না। ফোন পরিবর্তনের আগে **Export → MindNest JSON** দিয়ে backup নিন, তারপর অন্য ডিভাইসে JSON import করুন। Browser data clear করলে local maps মুছে যেতে পারে।
 
 ## এখনো যা নেই
 

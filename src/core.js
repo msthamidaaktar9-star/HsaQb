@@ -133,6 +133,7 @@ export function updateNode(map, nodeId, patch) {
     }
   }
   node.updatedAt = new Date().toISOString();
+  if (nodeId === map.rootId && Object.hasOwn(patch, 'text')) map.title = node.text;
   touchMap(map);
   return node;
 }
@@ -150,13 +151,13 @@ export function deleteNode(map, nodeId) {
   if (!node.parentId) throw new Error('Root node মুছে ফেলা যাবে না।');
   const parent = findNode(map, node.parentId);
   parent.children = parent.children.filter((id) => id !== nodeId);
-  const removeRecursively = (id) => {
-    const current = findNode(map, id);
-    if (!current) return;
-    for (const childId of current.children) removeRecursively(childId);
-    delete map.nodes[id];
-  };
-  removeRecursively(nodeId);
+  const pending = [nodeId];
+  while (pending.length) {
+    const current = findNode(map, pending.pop());
+    if (!current) continue;
+    pending.push(...current.children);
+    delete map.nodes[current.id];
+  }
   touchMap(map);
   return true;
 }
@@ -186,22 +187,25 @@ export function visibleTree(map) {
 
 export function validateMap(input) {
   if (!input || typeof input !== 'object' || !input.nodes || typeof input.nodes !== 'object') {
-    throw new Error('ফাইলটি বৈধ MindNest JSON নয়।');
+    throw new Error('ফাইলটি বৈধ MindNest JSON নয়।');
   }
-  if (!input.rootId || !input.nodes[input.rootId]) throw new Error('Mind Map-এর root node পাওয়া যায়নি।');
+  if (typeof input.rootId !== 'string' || !Object.hasOwn(input.nodes, input.rootId)) throw new Error('Mind Map-এর root node পাওয়া যায়নি।');
+  if (Object.hasOwn(input.nodes, '__proto__')) throw new Error('Node id অবৈধ।');
   const seen = new Set();
-  const visit = (id, parentId) => {
+  // Iterative walk: deep (10k+ levels) imported maps must not overflow the call stack.
+  const pending = [[input.rootId, null]];
+  while (pending.length) {
+    const [id, parentId] = pending.pop();
     if (seen.has(id)) throw new Error('Mind Map-এ cycle বা duplicate reference আছে।');
-    if (!Object.hasOwn(input.nodes, id)) throw new Error(`Node পাওয়া যায়নি: ${id}`);
+    if (typeof id !== 'string' || !Object.hasOwn(input.nodes, id)) throw new Error(`Node পাওয়া যায়নি: ${id}`);
     const node = input.nodes[id];
-    if (!node || typeof node !== 'object') throw new Error(`Node পাওয়া যায়নি: ${id}`);
-    if (node.parentId !== parentId) throw new Error(`Node parent mismatch: ${id}`);
+    if (!node || typeof node !== 'object') throw new Error(`Node পাওয়া যায়নি: ${id}`);
+    if ((node.parentId ?? null) !== parentId) throw new Error(`Node parent mismatch: ${id}`);
     if (!Array.isArray(node.children)) throw new Error(`Node children format ভুল: ${id}`);
     seen.add(id);
-    node.children.forEach((childId) => visit(childId, id));
-  };
-  visit(input.rootId, null);
-  if (seen.size !== Object.keys(input.nodes).length) throw new Error('Mind Map-এ বিচ্ছিন্ন node পাওয়া গেছে।');
+    for (const childId of node.children) pending.push([childId, id]);
+  }
+  if (seen.size !== Object.keys(input.nodes).length) throw new Error('Mind Map-এ বিচ্ছিন্ন node পাওয়া গেছে।');
   return true;
 }
 
@@ -273,16 +277,33 @@ export function parseMarkdownMindMap(text) {
   const map = createMap(title, title);
   const stack = [{ depth: 0, id: map.rootId }];
   let lastNodeId = null;
+  let hasTitle = false;
+  let baseDepth = 0; // depth of the most recent heading; bullets nest below it
+  const pushNode = (depth, textValue) => {
+    while (stack.length > 1 && stack.at(-1).depth >= depth) stack.pop();
+    const nodeId = addChild(map, stack.at(-1).id, textValue);
+    stack.push({ depth, id: nodeId });
+    lastNodeId = nodeId;
+    return nodeId;
+  };
   for (const rawLine of lines) {
     const line = rawLine.trimEnd();
     if (!line.trim()) continue;
     const heading = line.match(/^(#{1,6})\s+(.+)$/);
     const bullet = line.match(/^(\s*)(?:[-*+]\s+|\d+[.)]\s+)(?:\[([ xX])\]\s*)?(.+)$/);
     const noteLine = line.match(/^\s*>\s?(.*)$/);
-    if (heading && stack.length === 1) {
-      title = heading[2].trim();
-      map.title = title;
-      map.nodes[map.rootId].text = title;
+    if (heading) {
+      const level = heading[1].length;
+      const headingText = heading[2].trim();
+      if (!hasTitle && level === 1 && stack.length === 1) {
+        hasTitle = true;
+        title = headingText;
+        map.title = title;
+        map.nodes[map.rootId].text = title;
+        continue;
+      }
+      baseDepth = Math.max(1, level - (hasTitle ? 1 : 0));
+      pushNode(baseDepth, headingText);
       continue;
     }
     if (noteLine && lastNodeId) {
@@ -291,21 +312,18 @@ export function parseMarkdownMindMap(text) {
       continue;
     }
     if (bullet) {
-      const indent = Math.floor(bullet[1].replace(/\t/g, '  ').length / 2) + 1;
+      const indent = Math.floor(bullet[1].replace(/\t/g, '  ').length / 2) + 1 + baseDepth;
       const rawText = bullet[3].trim();
       const highPriority = rawText.endsWith(' **(High priority)**');
       const textValue = rawText.replace(/ \*\*\(High priority\)\*\*$/, '');
-      while (stack.length > 1 && stack.at(-1).depth >= indent) stack.pop();
-      const parent = stack.at(-1);
-      const nodeId = addChild(map, parent.id, textValue);
+      const nodeId = pushNode(indent, textValue);
       const patch = { priority: highPriority ? 'high' : 'normal' };
       if (bullet[2] !== undefined) { patch.isTask = true; patch.done = bullet[2].toLowerCase() === 'x'; }
       updateNode(map, nodeId, patch);
-      lastNodeId = nodeId;
-      stack.push({ depth: indent, id: nodeId });
       continue;
     }
-    if (stack.length === 1 && !line.startsWith('#')) {
+    if (stack.length === 1 && !hasTitle) {
+      hasTitle = true;
       title = line.trim();
       map.title = title;
       map.nodes[map.rootId].text = title;
@@ -319,11 +337,14 @@ export function parseOPML(xmlText) {
   const doc = parser.parseFromString(String(xmlText), 'application/xml');
   if (doc.querySelector('parsererror')) throw new Error('OPML ফাইলটি পড়া যায়নি।');
   const title = doc.querySelector('head > title')?.textContent?.trim() || 'Imported OPML';
-  const first = doc.querySelector('body > outline');
-  if (!first) throw new Error('OPML-এ outline পাওয়া যায়নি।');
-  const map = createMap(title, first.getAttribute('text') || title);
+  const body = doc.querySelector('body');
+  const tops = body ? [...body.children].filter((el) => el.tagName.toLowerCase() === 'outline') : [];
+  if (!tops.length) throw new Error('OPML-এ outline খুঁজে পাওয়া যায়নি।');
+  // One top-level outline becomes the root; several become children of a title root (nothing is dropped).
+  const first = tops.length === 1 ? tops[0] : body;
+  const map = createMap(title, tops.length === 1 ? (tops[0].getAttribute('text') || title) : title);
   const root = map.nodes[map.rootId];
-  root.note = first.getAttribute('_note') || '';
+  if (tops.length === 1) root.note = first.getAttribute('_note') || '';
   const build = (outline, parent) => {
     for (const child of [...outline.children].filter((el) => el.tagName.toLowerCase() === 'outline')) {
       const nodeId = addChild(map, parent.id, child.getAttribute('text') || 'নামহীন বিষয়');
@@ -413,4 +434,18 @@ export function getLayout(map, options = {}) {
     edges,
     bounds: { x: minX - pad, y: minY - pad, width: Math.max(1000, maxX - minX + pad * 2), height: Math.max(700, maxY - minY + pad * 2) },
   };
+}
+
+// Gives an imported/duplicated map a fresh id when it would collide with an existing one.
+export function ensureUniqueMapId(map, existingMaps) {
+  const taken = new Set(existingMaps.map((item) => item.id));
+  if (taken.has(map.id)) map.id = makeId('map');
+  return map;
+}
+
+// Single source of truth for task counts (the root is never counted as a task).
+export function getTaskStats(map) {
+  const tasks = Object.values(map.nodes).filter((node) => node.id !== map.rootId && (node.isTask || node.done));
+  const done = tasks.filter((node) => node.done).length;
+  return { tasks, done, open: tasks.length - done };
 }

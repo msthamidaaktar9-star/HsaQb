@@ -1,6 +1,15 @@
 # MindNest Roadmap
 
-## Next release candidates
+## 1.2 (next, ordered)
+
+1. Inline topic editing on canvas (replace `prompt()`), arrow-key navigation
+2. Per-topic undo patches instead of whole-workspace snapshots
+3. Node drag reposition + branch reordering/reparenting
+4. Debounced incremental save (per map) for very large workspaces
+5. Update-available toast for the service worker
+6. Multi-select, copy/paste branches
+
+## Later candidates
 
 - Freeform node positioning and branch reordering
 - Keyboard-based outline editing and richer shortcuts

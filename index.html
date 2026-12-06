@@ -35,14 +35,14 @@
         </div>
         <div class="sidebar-section sidebar-tools">
           <div class="section-heading"><span data-i18n="mapTools">ম্যাপ টুলস</span></div>
-          <button class="sidebar-link active" data-view="outline"><span class="sidebar-symbol">☷</span><span data-i18n="outline">আউটলাইন</span><span class="link-hint">⌘1</span></button>
-          <button class="sidebar-link" data-view="search"><span class="sidebar-symbol">⌕</span><span data-i18n="search">খুঁজুন</span><span class="link-hint">⌘F</span></button>
+          <button class="sidebar-link active" data-view="outline"><span class="sidebar-symbol">☷</span><span data-i18n="outline">আউটলাইন</span></button>
+          <button class="sidebar-link" data-view="search"><span class="sidebar-symbol">⌕</span><span data-i18n="search">খুঁজুন</span><span class="link-hint">Ctrl F</span></button>
           <button class="sidebar-link" data-view="tasks"><span class="sidebar-symbol">☑</span><span data-i18n="tasks">কাজের তালিকা</span><span class="count-badge" id="task-count">0</span></button>
         </div>
         <div class="sidebar-bottom">
           <div class="storage-card"><span class="storage-icon">▣</span><div><strong data-i18n="localFirst">আপনার ডিভাইসেই সংরক্ষিত</strong><small data-i18n="localDesc">কোনো অ্যাকাউন্ট বা সার্ভার প্রয়োজন নেই</small></div></div>
           <button class="sidebar-link" id="help-button"><span class="sidebar-symbol">?</span><span data-i18n="help">সহায়তা ও শর্টকাট</span></button>
-          <div class="sidebar-foot">MindNest <span>v1.0.0</span></div>
+          <div class="sidebar-foot">MindNest <span>v1.1.0</span></div>
         </div>
       </aside>
       <div class="sidebar-scrim" id="sidebar-scrim"></div>
@@ -83,7 +83,7 @@
         <div class="editor-stage" id="editor-stage">
           <div class="canvas-grid"></div>
           <div class="canvas-empty hidden" id="canvas-empty"><div class="empty-orbit">✳</div><h2 data-i18n="emptyTitle">আপনার ভাবনা এখানে সাজান</h2><p data-i18n="emptyDesc">একটি বিষয় নির্বাচন করুন, তারপর নতুন শাখা যোগ করুন।</p><button class="primary-button" id="empty-add">＋ <span data-i18n="firstBranch">প্রথম শাখা যোগ করুন</span></button></div>
-          <svg id="mindmap-svg" class="mindmap-svg" role="img" aria-label="Interactive mind map" xmlns="http://www.w3.org/2000/svg">
+          <svg id="mindmap-svg" class="mindmap-svg" role="group" aria-label="Interactive mind map" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <filter id="node-shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#23304a" flood-opacity=".09"/></filter>
               <marker id="arrow-dot" markerWidth="6" markerHeight="6" refX="3" refY="3"><circle cx="3" cy="3" r="2" fill="context-stroke"/></marker>
@@ -125,7 +125,7 @@
         <div><b>✎</b><strong data-i18n="helpEdit">বিষয় সম্পাদনা</strong><p data-i18n="helpEditDesc">ডান পাশের প্যানেল থেকে নাম, নোট ও রং বদলান।</p></div>
         <div><b>⇧</b><strong data-i18n="helpImport">Import / Export</strong><p data-i18n="helpImportDesc">JSON, Markdown ও OPML ফাইল ব্যবহার করুন।</p></div>
       </div>
-      <div class="shortcut-list"><div><span>Undo / Redo</span><kbd>Ctrl + Z / Ctrl + Shift + Z</kbd></div><div><span>Search</span><kbd>Ctrl + F</kbd></div><div><span>Save</span><kbd>Auto-save</kbd></div><div><span>Zoom</span><kbd>Wheel / + / −</kbd></div></div>
+      <div class="shortcut-list"><div><span>Undo / Redo</span><kbd>Ctrl + Z / Ctrl + Y</kbd></div><div><span>Add child / sibling</span><kbd>Tab / Enter</kbd></div><div><span>Delete topic</span><kbd>Delete</kbd></div><div><span>Search</span><kbd>Ctrl + F</kbd></div><div><span>Save</span><kbd>Auto-save</kbd></div><div><span>Zoom</span><kbd>Wheel / + / −</kbd></div></div>
       <button class="primary-button dialog-done" value="cancel" data-i18n="gotIt">বুঝেছি</button>
     </form>
   </dialog>
@@ -133,7 +133,7 @@
   <dialog id="about-dialog" class="app-dialog about-dialog">
     <form method="dialog"><div class="dialog-heading"><div><span class="eyebrow">ABOUT THE PROJECT</span><h2>MindNest</h2></div><button class="tiny-icon" value="cancel" aria-label="বন্ধ করুন">×</button></div>
       <p data-i18n="aboutText">MindNest একটি offline-first, open-source mind mapping workspace। আপনার ডেটা আপনার ডিভাইসেই থাকে।</p>
-      <div class="about-meta"><span>Version 1.0.0</span><span>MIT License</span><span>Local-first</span></div>
+      <div class="about-meta"><span>Version 1.1.0</span><span>MIT License</span><span>Local-first</span></div>
       <a href="https://github.com/" target="_blank" rel="noreferrer" class="text-link">Project source & documentation ↗</a>
     </form>
   </dialog>

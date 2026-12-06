@@ -1,8 +1,10 @@
 import {
   STORAGE_KEY, addChild, addSibling, createDemoMap, createMap, deleteNode,
-  findNode, getLayout, makeId, mapToMarkdown, mapToOPML, normaliseMap,
-  parseMarkdownMindMap, parseOPML, toggleCollapsed, updateNode, visibleTree,
+  ensureUniqueMapId, findNode, getLayout, getTaskStats, makeId, mapToMarkdown,
+  mapToOPML, normaliseMap, parseMarkdownMindMap, parseOPML, toggleCollapsed,
+  updateNode, visibleTree,
 } from './core.js';
+import { idbGet, idbSet, requestPersistentStorage } from './storage.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -46,9 +48,22 @@ const I18N = {
   },
 };
 
-let language = localStorage.getItem('mindnest.language') || 'bn';
-let theme = localStorage.getItem('mindnest.theme') || 'light';
-let workspace = loadWorkspace();
+// localStorage can throw (private mode, blocked storage); never let that kill the app.
+const store = {
+  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); return true; } catch { return false; } },
+};
+const IDB_KEY = 'workspace.v1';
+const VIRTUALIZE_THRESHOLD = 400; // above this many visible nodes only on-screen nodes are drawn
+const HISTORY_MAX_STEPS = 70;
+const HISTORY_MAX_CHARS = 40_000_000;
+
+let language = store.get('mindnest.language') || 'bn';
+let theme = store.get('mindnest.theme') || 'light';
+let startupNotice = null;
+let idbBroken = false;
+let saveChain = Promise.resolve();
+let workspace = await loadWorkspace();
 let selectedNodeId = getCurrentMap()?.rootId || null;
 let activeView = 'outline';
 let currentViewBox = null;
@@ -59,18 +74,55 @@ let historyFuture = [];
 let isApplyingHistory = false;
 let saveTimer = null;
 let pointerState = null;
+let lastLayout = null;
+let layoutBounds = null;
+let virtualized = false;
+let drawQueued = false;
+let saveFailedShown = false;
 const pointers = new Map();
 
-function loadWorkspace() {
+
+async function backupRaw(raw) {
+  // Keep unreadable data so a fallback demo map can never silently overwrite it.
+  const key = `recovery.${Date.now()}`;
+  try { await idbSet(key, raw); } catch { store.set(`${STORAGE_KEY}.${key}`, raw); }
+}
+
+async function readStoredText() {
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    if (parsed?.maps?.length) {
-      const maps = parsed.maps.map(normaliseMap);
-      const currentMapId = maps.some((map) => map.id === parsed.currentMapId) ? parsed.currentMapId : maps[0].id;
-      return { maps, currentMapId };
-    }
+    const text = await idbGet(IDB_KEY);
+    if (typeof text === 'string' && text) return text;
   } catch (error) {
-    console.warn('MindNest local data could not be loaded:', error);
+    idbBroken = true;
+    console.warn('IndexedDB unavailable, using localStorage:', error);
+  }
+  return store.get(STORAGE_KEY); // legacy v1.0.0 data (or fallback storage)
+}
+
+async function loadWorkspace() {
+  const raw = await readStoredText();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      const source = Array.isArray(parsed?.maps) ? parsed.maps : [];
+      const maps = [];
+      let skipped = 0;
+      for (const item of source) {
+        try { maps.push(ensureUniqueMapId(normaliseMap(item), maps)); } catch (error) { skipped += 1; console.warn('Skipped a corrupt map:', error); }
+      }
+      if (skipped || (source.length && !maps.length)) {
+        await backupRaw(raw);
+        startupNotice = 'recovered';
+      }
+      if (maps.length) {
+        const currentMapId = maps.some((map) => map.id === parsed.currentMapId) ? parsed.currentMapId : maps[0].id;
+        return { maps, currentMapId };
+      }
+    } catch (error) {
+      console.warn('MindNest local data could not be loaded:', error);
+      await backupRaw(raw);
+      startupNotice = 'recovered';
+    }
   }
   const demo = createDemoMap();
   return { maps: [demo], currentMapId: demo.id };
@@ -101,29 +153,62 @@ function applyTheme() {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#141722' : '#f6f7fb');
 }
 
+async function writeText(text) {
+  if (!idbBroken) {
+    try {
+      await idbSet(IDB_KEY, text);
+      try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ } // legacy copy is now redundant and eats the 5 MB quota
+      return;
+    } catch (error) {
+      console.warn('IndexedDB write failed, falling back to localStorage:', error);
+      idbBroken = true;
+    }
+  }
+  localStorage.setItem(STORAGE_KEY, text);
+}
+
+function persistNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const text = JSON.stringify(workspace);
+  // Serialised so an older, slower write can never land after a newer one.
+  saveChain = saveChain.then(() => writeText(text)).then(() => {
+    saveFailedShown = false;
+    if (!saveTimer) {
+      $('#save-indicator').classList.remove('saving');
+      $('#save-indicator span').textContent = t('saved');
+    }
+    $('#edited-time').textContent = language === 'bn' ? 'এখনই' : 'just now';
+  }).catch((error) => {
+    $('#save-indicator').classList.remove('saving');
+    $('#save-indicator span').textContent = language === 'bn' ? 'সংরক্ষণ ব্যর্থ' : 'Save failed';
+    if (!saveFailedShown) {
+      saveFailedShown = true;
+      toast(language === 'bn' ? 'ব্রাউজারের storage পূর্ণ হতে পারে। JSON export করে রাখুন।' : 'Browser storage may be full. Export a JSON backup.');
+    }
+    console.error(error);
+  });
+}
+
 function saveWorkspaceSoon() {
   $('#save-indicator').classList.add('saving');
   $('#save-indicator span').textContent = t('saving');
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-      $('#save-indicator').classList.remove('saving');
-      $('#save-indicator span').textContent = t('saved');
-      const current = getCurrentMap();
-      $('#edited-time').textContent = language === 'bn' ? 'এখনই' : 'just now';
-    } catch (error) {
-      $('#save-indicator span').textContent = language === 'bn' ? 'সংরক্ষণ ব্যর্থ' : 'Save failed';
-      toast(language === 'bn' ? 'ব্রাউজারের storage পূর্ণ হতে পারে। JSON export করে রাখুন।' : 'Browser storage may be full. Export a JSON backup.', 'error');
-      console.error(error);
-    }
-  }, 240);
+  saveTimer = setTimeout(persistNow, 240);
+}
+
+// A pending debounced save must not be lost when the tab is hidden or closed.
+function flushSave() {
+  if (saveTimer) persistNow();
 }
 
 function snapshot() {
   if (isApplyingHistory) return;
   historyPast.push(JSON.stringify(workspace));
-  if (historyPast.length > 70) historyPast.shift();
+  let total = historyPast.reduce((sum, item) => sum + item.length, 0);
+  while (historyPast.length > 1 && (historyPast.length > HISTORY_MAX_STEPS || total > HISTORY_MAX_CHARS)) {
+    total -= historyPast.shift().length;
+  }
   historyFuture = [];
   updateUndoRedo();
 }
@@ -140,40 +225,40 @@ function updateUndoRedo() {
   $('#redo').disabled = historyFuture.length === 0;
 }
 
-function undo() {
-  if (!historyPast.length) return;
-  historyFuture.push(JSON.stringify(workspace));
-  const previous = historyPast.pop();
+function restoreWorkspace(serialized) {
+  const keepSelection = selectedNodeId;
   isApplyingHistory = true;
-  workspace = JSON.parse(previous);
-  selectedNodeId = getCurrentMap()?.rootId || null;
+  workspace = JSON.parse(serialized);
+  selectedNodeId = findNode(getCurrentMap(), keepSelection) ? keepSelection : (getCurrentMap()?.rootId || null);
   isApplyingHistory = false;
   saveWorkspaceSoon();
   updateUndoRedo();
   renderAll();
-  toast(language === 'bn' ? 'আগের অবস্থায় ফিরেছে' : 'Change undone');
+}
+
+function undo() {
+  if (!historyPast.length) return;
+  historyFuture.push(JSON.stringify(workspace));
+  restoreWorkspace(historyPast.pop());
+  toast(language === 'bn' ? 'আগের অবস্থায় ফিরেছে' : 'Change undone');
 }
 
 function redo() {
   if (!historyFuture.length) return;
   historyPast.push(JSON.stringify(workspace));
-  const next = historyFuture.pop();
-  isApplyingHistory = true;
-  workspace = JSON.parse(next);
-  selectedNodeId = getCurrentMap()?.rootId || null;
-  isApplyingHistory = false;
-  saveWorkspaceSoon();
-  updateUndoRedo();
-  renderAll();
-  toast(language === 'bn' ? 'পরিবর্তন আবার প্রয়োগ হয়েছে' : 'Change redone');
+  restoreWorkspace(historyFuture.pop());
+  toast(language === 'bn' ? 'পরিবর্তন আবার প্রয়োগ হয়েছে' : 'Change redone');
 }
 
 function escapeHTML(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 }
 
+// Grapheme-aware so Bengali conjuncts/vowel signs are never cut in half.
+const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
 function truncate(value, length = 21) {
-  const chars = [...String(value || '')];
+  const text = String(value || '');
+  const chars = segmenter ? Array.from(segmenter.segment(text), (part) => part.segment) : [...text];
   return chars.length > length ? `${chars.slice(0, length - 1).join('')}…` : chars.join('');
 }
 
@@ -193,41 +278,91 @@ function svgElement(tag, attributes = {}, text = null) {
   return element;
 }
 
+function viewportAspect() {
+  const rect = $('#mindmap-svg').getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0 ? rect.height / rect.width : 0.62;
+}
+
+// Expand the map bounds to the canvas aspect ratio so pan/zoom maths match the screen exactly.
+function fitBoxFor(bounds) {
+  const aspect = viewportAspect();
+  let { x, y, width, height } = bounds;
+  if (height / width < aspect) {
+    const newHeight = width * aspect;
+    y -= (newHeight - height) / 2;
+    height = newHeight;
+  } else {
+    const newWidth = height / aspect;
+    x -= (newWidth - width) / 2;
+    width = newWidth;
+  }
+  return { x, y, width, height };
+}
+
 function renderMap() {
   const map = getCurrentMap();
+  if (!map) return;
+  lastLayout = getLayout(map);
+  lastLayout.sorted = Object.values(lastLayout.positions).sort((a, b) => a.depth - b.depth);
+  layoutBounds = { ...lastLayout.bounds };
+  fitViewBox = fitBoxFor(layoutBounds);
+  if (!currentViewBox) currentViewBox = { ...fitViewBox };
+  drawLayout();
+  const total = Object.keys(map.nodes).length;
+  $('#node-status').textContent = language === 'bn' ? `${total}টি বিষয়` : `${total} ${total === 1 ? 'topic' : 'topics'}`;
+  $('#canvas-empty').classList.toggle('hidden', total > 1);
+  $('#collapse-all').title = allCollapsed(map) ? t('expand') : t('collapse');
+  updateZoomLabel();
+}
+
+function scheduleDraw() {
+  if (!virtualized || drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => { drawQueued = false; drawLayout(); });
+}
+
+function drawLayout({ all = false } = {}) {
+  const map = getCurrentMap();
+  const layout = lastLayout;
   const svg = $('#mindmap-svg');
   const edgeLayer = $('#edge-layer');
   const nodeLayer = $('#node-layer');
   edgeLayer.replaceChildren();
   nodeLayer.replaceChildren();
-  if (!map) return;
-  const layout = getLayout(map);
-  fitViewBox = { ...layout.bounds };
-  if (!currentViewBox) currentViewBox = { ...fitViewBox };
+  if (!map || !layout) return;
   svg.setAttribute('viewBox', `${currentViewBox.x} ${currentViewBox.y} ${currentViewBox.width} ${currentViewBox.height}`);
 
+  // Big maps: draw only what is on screen (plus a margin) so pan/zoom stays fast.
+  virtualized = layout.sorted.length > VIRTUALIZE_THRESHOLD;
+  const margin = 240;
+  const view = virtualized && !all ? {
+    x1: currentViewBox.x - margin, y1: currentViewBox.y - margin,
+    x2: currentViewBox.x + currentViewBox.width + margin, y2: currentViewBox.y + currentViewBox.height + margin,
+  } : null;
+  const overlaps = (x1, y1, x2, y2) => !view || (x2 >= view.x1 && x1 <= view.x2 && y2 >= view.y1 && y1 <= view.y2);
+
   for (const edge of layout.edges) {
-    const parent = findNode(map, edge.from);
-    const child = findNode(map, edge.to);
     const from = layout.positions[edge.from];
     const to = layout.positions[edge.to];
-    if (!parent || !child || !from || !to) continue;
+    if (!from || !to) continue;
+    if (!overlaps(Math.min(from.x, to.x) - from.width / 2, Math.min(from.y, to.y) - from.height / 2, Math.max(from.x, to.x) + from.width / 2, Math.max(from.y, to.y) + from.height / 2)) continue;
+    const child = findNode(map, edge.to);
+    if (!child) continue;
     const color = branchColor(map, child);
     const startX = from.x + (edge.side < 0 ? -from.width / 2 : from.width / 2);
     const endX = to.x - (edge.side < 0 ? -to.width / 2 : to.width / 2);
     const bend = startX + (endX - startX) * .52;
-    const path = svgElement('path', {
+    edgeLayer.append(svgElement('path', {
       d: `M ${startX} ${from.y} C ${bend} ${from.y}, ${bend} ${to.y}, ${endX} ${to.y}`,
       class: 'edge-path',
       style: `--edge-color:${color};stroke:${color}`,
       'data-edge-from': edge.from,
       'data-edge-to': edge.to,
-    });
-    edgeLayer.append(path);
+    }));
   }
 
-  const sorted = Object.values(layout.positions).sort((a, b) => a.depth - b.depth);
-  for (const position of sorted) {
+  for (const position of layout.sorted) {
+    if (!overlaps(position.x - position.width / 2, position.y - position.height / 2, position.x + position.width / 2, position.y + position.height / 2)) continue;
     const node = findNode(map, position.id);
     if (!node) continue;
     const isRoot = node.id === map.rootId;
@@ -254,13 +389,12 @@ function renderMap() {
     }
 
     const titleX = isRoot ? position.width / 2 : 33;
-    const title = svgElement('text', {
+    g.append(svgElement('text', {
       x: titleX,
       y: node.note || node.children.length || node.priority === 'high' ? 25 : 34,
       class: 'node-title',
       'text-anchor': isRoot ? 'middle' : 'start',
-    }, truncate(node.text, isRoot ? 23 : 20));
-    g.append(title);
+    }, truncate(node.text, isRoot ? 23 : 20)));
 
     let metaText = '';
     if (node.note) metaText = '▤  ' + truncate(node.note, 22);
@@ -270,32 +404,35 @@ function renderMap() {
 
     if (node.priority === 'high' && !isRoot) g.append(svgElement('circle', { cx: position.width - 14, cy: 13, r: 3.1, class: 'node-priority' }));
     if (node.children.length && !isRoot) {
-      const bx = position.width - 7;
+      // Children grow away from the root, so the toggle sits on the child-facing edge:
+      // left-branch nodes get it on the left, right-branch nodes on the right.
+      const leftSide = position.side < 0;
+      const bx = leftSide ? 7 : position.width - 7;
       const by = position.height / 2;
       const toggle = svgElement('g', { 'data-node-action': 'collapse', 'data-node-id': node.id, cursor: 'pointer' });
       toggle.append(svgElement('circle', { cx: bx, cy: by, r: 9, class: 'node-collapse' }));
       toggle.append(svgElement('text', { x: bx, y: by + .3, class: 'node-collapse-text' }, node.collapsed ? '+' : '−'));
       g.append(toggle);
       if (node.collapsed) {
-        const badge = svgElement('text', { x: position.width - 2, y: 4, class: 'node-meta', 'text-anchor': 'start' }, String(countDescendants(map, node.id)));
+        const badge = svgElement('text', { x: leftSide ? 2 : position.width - 2, y: 4, class: 'node-meta', 'text-anchor': leftSide ? 'end' : 'start' }, String(countDescendants(map, node.id)));
         badge.setAttribute('fill', color);
         g.append(badge);
       }
     }
     nodeLayer.append(g);
   }
-
-  const total = Object.keys(map.nodes).length;
-  $('#node-status').textContent = language === 'bn' ? `${total}টি বিষয়` : `${total} ${total === 1 ? 'topic' : 'topics'}`;
-  $('#canvas-empty').classList.toggle('hidden', total > 1);
-  $('#collapse-all').title = allCollapsed(map) ? t('expand') : t('collapse');
-  updateZoomLabel();
 }
 
 function countDescendants(map, nodeId) {
-  const node = findNode(map, nodeId);
-  if (!node) return 0;
-  return node.children.reduce((sum, id) => sum + 1 + countDescendants(map, id), 0);
+  let count = 0;
+  const pending = [...(findNode(map, nodeId)?.children || [])];
+  while (pending.length) {
+    const node = findNode(map, pending.pop());
+    if (!node) continue;
+    count += 1;
+    pending.push(...node.children);
+  }
+  return count;
 }
 
 function allCollapsed(map) {
@@ -380,13 +517,13 @@ function renderTaskResults() {
   if (!target) return;
   target.replaceChildren();
   const map = getCurrentMap();
-  const taskCount = Object.values(map.nodes).filter((node) => (node.isTask || node.done) && !node.done).length;
-  $('#task-count').textContent = String(taskCount);
+  const stats = getTaskStats(map);
+  $('#task-count').textContent = String(stats.open);
   const heading = document.createElement('div');
   heading.className = 'muted-small';
-  heading.textContent = `${Object.values(map.nodes).filter((node) => (node.isTask || node.done) && node.done).length} ${language === 'bn' ? 'সম্পন্ন' : 'completed'} · ${Object.values(map.nodes).filter((node) => (node.isTask || node.done) && !node.done).length} ${language === 'bn' ? 'বাকি' : 'open'}`;
+  heading.textContent = `${stats.done} ${language === 'bn' ? 'সম্পন্ন' : 'completed'} · ${stats.open} ${language === 'bn' ? 'বাকি' : 'open'}`;
   target.append(heading);
-  const tasks = Object.values(map.nodes).filter((node) => (node.isTask || node.done) && node.id !== map.rootId);
+  const tasks = stats.tasks;
   if (!tasks.length) {
     const empty = document.createElement('p');
     empty.className = 'muted-small';
@@ -422,7 +559,7 @@ function renderInspector() {
       <div class="field-group"><label class="field-label" for="node-note-input">${escapeHTML(t('nodeNote'))}</label><textarea class="field-textarea" id="node-note-input" name="note" maxlength="3000" placeholder="${escapeHTML(t('notePlaceholder'))}">${escapeHTML(node.note)}</textarea></div>
       <div class="field-group"><div class="field-label">${escapeHTML(t('nodeColor'))}</div><div class="color-swatches"><button class="color-swatch clear${!node.color ? ' selected' : ''}" type="button" data-color="" title="${escapeHTML(t('clearColor'))}">×</button>${swatches}<input id="custom-color" type="color" value="${node.color || branchColor(map, node)}" title="Custom color" style="width:25px;height:25px;border:0;padding:0;background:transparent"></div></div>
       <div class="field-group"><label class="field-label" for="node-priority">${escapeHTML(t('priority'))}</label><select class="field-select" id="node-priority" name="priority">${priorityOptions}</select></div>
-      <div class="field-group"><div class="field-label">${escapeHTML(t('status'))}</div><label class="task-toggle"><span>${escapeHTML(t('markTask'))}</span><input class="switch" type="checkbox" name="isTask" ${node.isTask || node.done ? 'checked' : ''}></label>${node.isTask || node.done ? `<label class="task-toggle" style="margin-top:7px"><span>${escapeHTML(t('completed'))}</span><input class="switch" type="checkbox" name="done" ${node.done ? 'checked' : ''}></label>` : ''}</div>
+      <div class="field-group"><div class="field-label">${escapeHTML(t('status'))}</div><label class="task-toggle"><span>${escapeHTML(t('markTask'))}</span><input class="switch" type="checkbox" name="isTask" ${node.isTask || node.done ? 'checked' : ''}></label><label class="task-toggle" id="done-row" style="margin-top:7px${node.isTask || node.done ? '' : ';display:none'}"><span>${escapeHTML(t('completed'))}</span><input class="switch" type="checkbox" name="done" ${node.done ? 'checked' : ''}></label></div>
       <button class="primary-button" type="submit" style="width:100%">✓ ${escapeHTML(t('saveChanges'))}</button>
     </form>`;
   $$('.color-swatch', target).forEach((button) => button.classList.toggle('selected', button.dataset.color === node.color));
@@ -432,7 +569,7 @@ function renderAll() {
   const map = getCurrentMap();
   if (!map) return;
   $('#map-title').textContent = map.title;
-  $('#task-count').textContent = String(Object.values(map.nodes).filter((node) => (node.isTask || node.done) && !node.done).length);
+  $('#task-count').textContent = String(getTaskStats(map).open);
   renderMap();
   renderMapList();
   renderInspector();
@@ -440,13 +577,40 @@ function renderAll() {
   $$('.sidebar-link[data-view]').forEach((link) => link.classList.toggle('active', link.dataset.view === activeView));
 }
 
+// Save pending edits in the inspector form so selecting another topic never discards typed text.
+function flushInspector() {
+  const form = $('#node-form');
+  const map = getCurrentMap();
+  const node = map && findNode(map, selectedNodeId);
+  if (!form || !node) return;
+  const data = new FormData(form);
+  const text = String(data.get('text') ?? '').trim();
+  const isTask = data.get('isTask') === 'on';
+  const patch = {
+    note: String(data.get('note') ?? ''),
+    priority: data.get('priority'),
+    isTask,
+    done: isTask && data.get('done') === 'on',
+  };
+  if (text) patch.text = text;
+  const changed = (patch.text !== undefined && patch.text !== node.text) || patch.note !== node.note
+    || patch.priority !== node.priority || patch.isTask !== Boolean(node.isTask || node.done) || patch.done !== node.done;
+  if (!changed) return;
+  snapshot();
+  updateNode(map, node.id, patch);
+  saveWorkspaceSoon();
+}
+
 function selectNode(nodeId, focusInspector = false) {
   const map = getCurrentMap();
   if (!findNode(map, nodeId)) return;
+  if (nodeId !== selectedNodeId) flushInspector();
+  const keepFocus = Boolean(document.activeElement?.closest?.('#node-layer'));
   selectedNodeId = nodeId;
   renderMap();
   renderInspector();
   renderMapList();
+  if (keepFocus) $('#node-layer').querySelector(`.node-group[data-node-id="${CSS.escape(nodeId)}"]`)?.focus({ preventScroll: true });
   if (focusInspector && matchMedia('(max-width: 900px)').matches) $('#inspector').classList.add('open');
 }
 
@@ -454,6 +618,7 @@ function newMap() {
   const entered = window.prompt(t('mapNamePrompt'), language === 'bn' ? 'নতুন Mind Map' : 'New Mind Map');
   if (entered === null) return;
   const title = entered.trim() || (language === 'bn' ? 'নতুন Mind Map' : 'New Mind Map');
+  flushInspector();
   snapshot();
   const map = createMap(title, title);
   workspace.maps.push(map);
@@ -503,6 +668,7 @@ function removeSelectedNode() {
 
 function changeMap(mapId) {
   if (workspace.currentMapId === mapId) return;
+  flushInspector();
   workspace.currentMapId = mapId;
   selectedNodeId = getCurrentMap().rootId;
   currentViewBox = null;
@@ -528,6 +694,7 @@ function deleteCurrentMap() {
 }
 
 function duplicateCurrentMap() {
+  flushInspector();
   const map = getCurrentMap();
   snapshot();
   const copy = JSON.parse(JSON.stringify(map));
@@ -564,6 +731,7 @@ function setViewBox(box) {
   currentViewBox = { ...box };
   $('#mindmap-svg').setAttribute('viewBox', `${box.x} ${box.y} ${box.width} ${box.height}`);
   updateZoomLabel();
+  scheduleDraw();
 }
 
 function updateZoomLabel() {
@@ -593,8 +761,7 @@ function focusSelectedNode() {
   const map = getCurrentMap();
   const node = findNode(map, selectedNodeId);
   if (!node) return;
-  const layout = getLayout(map);
-  const position = layout.positions[node.id];
+  const position = lastLayout?.positions[node.id];
   if (!position) return;
   const box = currentViewBox || fitViewBox;
   setViewBox({ x: position.x - box.width / 2, y: position.y - box.height / 2, width: box.width, height: box.height });
@@ -617,12 +784,15 @@ function safeFilename(value) {
 
 function buildExportSvg() {
   const source = $('#mindmap-svg');
+  // Export the whole map, not only the on-screen slice a virtualised big map currently draws.
+  if (virtualized) drawLayout({ all: true });
   const clone = source.cloneNode(true);
+  if (virtualized) drawLayout();
   clone.removeAttribute('class');
   clone.setAttribute('xmlns', SVG_NS);
-  clone.setAttribute('width', Math.ceil(fitViewBox.width));
-  clone.setAttribute('height', Math.ceil(fitViewBox.height));
-  clone.setAttribute('viewBox', `${fitViewBox.x} ${fitViewBox.y} ${fitViewBox.width} ${fitViewBox.height}`);
+  clone.setAttribute('width', Math.ceil(layoutBounds.width));
+  clone.setAttribute('height', Math.ceil(layoutBounds.height));
+  clone.setAttribute('viewBox', `${layoutBounds.x} ${layoutBounds.y} ${layoutBounds.width} ${layoutBounds.height}`);
   clone.querySelectorAll('.selected').forEach((element) => element.classList.remove('selected'));
   const style = svgElement('style', {}, `
     .node-card{fill:#fff;stroke:#dfe2eb;stroke-width:1.5;filter:drop-shadow(0 5px 6px #23304a18)}
@@ -637,6 +807,7 @@ function buildExportSvg() {
     .node-collapse{fill:#fff;stroke:#dfe2eb}.node-collapse-text{fill:#697087;font:10px Arial,sans-serif;text-anchor:middle;dominant-baseline:central}
     .node-priority{fill:#d85b69}
   `);
+  clone.insertBefore(svgElement('rect', { x: layoutBounds.x, y: layoutBounds.y, width: layoutBounds.width, height: layoutBounds.height, fill: '#ffffff' }), clone.firstChild);
   clone.insertBefore(style, clone.firstChild);
   return new XMLSerializer().serializeToString(clone);
 }
@@ -663,16 +834,20 @@ async function exportFile(type) {
           image.onerror = reject;
           image.src = url;
         });
-        const scale = Math.min(2, Math.max(1, 2400 / Math.max(fitViewBox.width, fitViewBox.height)));
+        const width = layoutBounds.width;
+        const height = layoutBounds.height;
+        // Mobile browsers fail on canvases above roughly 16M pixels / 8192 px per side; huge maps are scaled down (use SVG for full detail).
+        const scale = Math.min(Math.min(2, Math.max(1, 2400 / Math.max(width, height))), Math.sqrt(16_000_000 / (width * height)), 8192 / Math.max(width, height));
         const canvas = document.createElement('canvas');
-        canvas.width = Math.round(fitViewBox.width * scale);
-        canvas.height = Math.round(fitViewBox.height * scale);
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
         const context = canvas.getContext('2d');
         context.fillStyle = '#ffffff';
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
         URL.revokeObjectURL(url);
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        canvas.width = canvas.height = 0;
         if (!blob) throw new Error('PNG image could not be created.');
         downloadBlob(`${base}.png`, blob);
       }
@@ -687,15 +862,20 @@ async function exportFile(type) {
 
 async function importFile(file) {
   if (!file) return;
-  const content = await file.text();
+  const content = (await file.text()).replace(/^\uFEFF/, '').trim();
   const extension = file.name.toLowerCase().split('.').pop();
   let map;
-  if (extension === 'opml' || extension === 'xml' || content.trim().startsWith('<?xml')) map = parseOPML(content);
-  else if (extension === 'md' || extension === 'markdown' || content.trim().startsWith('#') || /^\s*[-*+]\s/m.test(content)) map = parseMarkdownMindMap(content);
-  else {
-    const parsed = JSON.parse(content);
+  if (['opml', 'xml'].includes(extension) || content.startsWith('<')) {
+    map = parseOPML(content);
+  } else if (['json', 'mindnest'].includes(extension) || content.startsWith('{')) {
+    let parsed;
+    try { parsed = JSON.parse(content); } catch { throw new Error(language === 'bn' ? 'JSON ফাইলটি পড়া যায়নি।' : 'The JSON file could not be parsed.'); }
     map = normaliseMap(parsed.map || parsed);
+  } else {
+    map = parseMarkdownMindMap(content);
   }
+  ensureUniqueMapId(map, workspace.maps); // importing the same file twice must not create two maps with one id
+  flushInspector();
   snapshot();
   workspace.maps.push(map);
   workspace.currentMapId = map.id;
@@ -748,12 +928,12 @@ $('#more-menu').addEventListener('click', (event) => {
 });
 $('#language-toggle').addEventListener('click', () => {
   language = language === 'bn' ? 'en' : 'bn';
-  localStorage.setItem('mindnest.language', language);
+  store.set('mindnest.language', language);
   applyLanguage();
 });
 $('#theme-toggle').addEventListener('click', () => {
   theme = theme === 'light' ? 'dark' : 'light';
-  localStorage.setItem('mindnest.theme', theme);
+  store.set('mindnest.theme', theme);
   applyTheme();
   renderMap();
 });
@@ -778,8 +958,7 @@ $('#collapse-all').addEventListener('click', () => {
   snapshot();
   const collapse = !allCollapsed(map);
   for (const node of Object.values(map.nodes)) if (node.id !== map.rootId && node.children.length) node.collapsed = collapse;
-  renderAll();
-  saveWorkspaceSoon();
+  commit();
 });
 
 // Sidebar navigation and node selection
@@ -842,7 +1021,7 @@ $('#node-layer').addEventListener('dblclick', (event) => {
   commit();
 });
 $('#node-layer').addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' || event.key === ' ') {
+  if (event.key === ' ') {
     const nodeElement = event.target.closest('[data-node-id]');
     if (nodeElement) { event.preventDefault(); selectNode(nodeElement.dataset.nodeId, true); }
   }
@@ -854,11 +1033,13 @@ $('#inspector-content').addEventListener('submit', (event) => {
   const form = new FormData(event.target);
   const map = getCurrentMap();
   snapshot();
+  const isTask = form.get('isTask') === 'on';
   updateNode(map, selectedNodeId, {
     text: form.get('text'),
     note: form.get('note'),
     priority: form.get('priority'),
-    done: form.get('done') === 'on',
+    isTask,
+    done: isTask && form.get('done') === 'on',
   });
   commit();
   toast(language === 'bn' ? 'বিষয়ের তথ্য সংরক্ষিত হয়েছে' : 'Topic details saved');
@@ -871,6 +1052,12 @@ $('#inspector-content').addEventListener('click', (event) => {
   commit();
 });
 $('#inspector-content').addEventListener('change', (event) => {
+  if (event.target.name === 'isTask') {
+    const row = $('#done-row');
+    if (row) row.style.display = event.target.checked ? '' : 'none';
+    if (!event.target.checked && row) { const box = row.querySelector('input'); if (box) box.checked = false; }
+    return;
+  }
   if (event.target.id !== 'custom-color') return;
   snapshot();
   updateNode(getCurrentMap(), selectedNodeId, { color: event.target.value });
@@ -914,8 +1101,9 @@ const finishPointer = (event) => {
   pointerState = null;
   if (pointers.size === 1) pointers.clear();
 };
-svg.addEventListener('pointerup', finishPointer);
-svg.addEventListener('pointercancel', finishPointer);
+// Listen on window so a finger released outside the canvas can never leave a stale pointer behind.
+window.addEventListener('pointerup', finishPointer);
+window.addEventListener('pointercancel', finishPointer);
 svg.addEventListener('wheel', (event) => {
   event.preventDefault();
   const rect = svg.getBoundingClientRect();
@@ -925,28 +1113,45 @@ svg.addEventListener('wheel', (event) => {
 }, { passive: false });
 
 // Keyboard shortcuts, with text-editing safeguards.
+// Tab / Enter / Delete only act while the canvas (or nothing) has focus, so buttons, dialogs
+// and form fields keep their normal keyboard behaviour.
+function canvasHasFocus() {
+  const active = document.activeElement;
+  return active === document.body || Boolean(active?.closest?.('#mindmap-svg'));
+}
+
 document.addEventListener('keydown', (event) => {
-  const editing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+  const active = document.activeElement;
+  const editing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(active?.tagName) || active?.isContentEditable;
+  const modifier = event.ctrlKey || event.metaKey;
+  const key = event.key.toLowerCase();
+  if (modifier && key === 'z') {
     if (editing) return;
     event.preventDefault();
     if (event.shiftKey) redo(); else undo();
-  } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+  } else if (modifier && key === 'y') {
+    if (editing) return;
+    event.preventDefault();
+    redo();
+  } else if (modifier && key === 'f') {
     event.preventDefault();
     setActiveView('search');
     if (matchMedia('(max-width: 900px)').matches) toggleSidebar(true);
     setTimeout(() => $('#sidebar-search')?.focus(), 20);
-  } else if (!editing && event.key === 'Tab') {
-    event.preventDefault();
-    addNewChild();
-  } else if (!editing && event.key === 'Enter') {
-    event.preventDefault();
-    addNewSibling();
-  } else if (!editing && (event.key === 'Delete' || event.key === 'Backspace')) {
-    removeSelectedNode();
   } else if (event.key === 'Escape') {
     $('#more-menu').classList.add('hidden');
     toggleSidebar(false);
+  } else if (!modifier && !event.altKey && !editing && !document.querySelector('dialog[open]') && canvasHasFocus()) {
+    if (event.key === 'Tab' && !event.shiftKey) {
+      event.preventDefault();
+      addNewChild();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      addNewSibling();
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      removeSelectedNode();
+    }
   }
 });
 
@@ -954,11 +1159,30 @@ document.addEventListener('click', (event) => {
   if (!event.target.closest('#more-menu') && !event.target.closest('#more-menu-button')) $('#more-menu').classList.add('hidden');
 });
 
+// Keep the viewBox in step with the canvas size (rotation, sidebar, keyboard).
+if ('ResizeObserver' in window) {
+  new ResizeObserver(() => {
+    if (!layoutBounds) return;
+    fitViewBox = fitBoxFor(layoutBounds);
+    if (currentViewBox) {
+      const centreX = currentViewBox.x + currentViewBox.width / 2;
+      const centreY = currentViewBox.y + currentViewBox.height / 2;
+      const height = currentViewBox.width * viewportAspect();
+      setViewBox({ x: centreX - currentViewBox.width / 2, y: centreY - height / 2, width: currentViewBox.width, height });
+    }
+  }).observe($('#editor-stage'));
+}
+requestPersistentStorage();
+window.addEventListener('pagehide', flushSave);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
+
 // Initialize and register the offline app shell.
 applyTheme();
 applyLanguage();
-renderAll();
 updateUndoRedo();
+if (startupNotice === 'recovered') {
+  toast(language === 'bn' ? 'কিছু সংরক্ষিত ডেটা পড়া যায়নি; মূল ডেটা recovery কপি হিসেবে রাখা হয়েছে।' : 'Some saved data could not be read; the original was kept as a recovery copy.');
+}
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch((error) => console.warn('Service worker registration failed:', error)));
 }
