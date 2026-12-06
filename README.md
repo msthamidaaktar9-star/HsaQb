@@ -1,62 +1,80 @@
-# MindNest — Mind Map & Idea Workspace
+# MindNest Android
 
-A mobile-friendly, offline-first Mind Map Progressive Web App (PWA). It can be installed from Android Chrome and deployed as a static site using GitHub Pages. No account, backend, paid API, or external JavaScript dependency is required.
+**MindNest** is an offline-first native Android productivity and mind-mapping app starter, designed around a simple goal: maps, documents, tasks and small sheets should remain usable without an account, subscription, AI feature, advertising SDK or cloud service.
 
-## Quick start
+This is an Android Studio / Kotlin / Jetpack Compose project. It builds an Android **APK**. It is not a PWA or web app.
 
-### Deploy with GitHub Pages
+## Important project rules
 
-1. Extract this project and upload all files to a new GitHub repository.
-2. In the repository, open **Settings → Pages** and set the build/deployment source to **GitHub Actions**.
-3. Push to the `main` branch. The included workflow checks JavaScript syntax, runs core tests, and deploys the static app.
-4. Open the Pages URL shown in the workflow summary. On Android Chrome, use **Install app** or **Add to Home screen**.
+- No `INTERNET` permission is declared.
+- No cloud SDK, analytics SDK, ad SDK, account/login or billing dependency is included.
+- Maps, topics, documents, tasks and sheets are stored in a private SQLite database on the device.
+- Import and export use Android's Storage Access Framework file picker. No broad storage permission is required.
+- Android Auto Backup is disabled so app data is not silently handed to system cloud backup.
+- Export a JSON backup before uninstalling the app or clearing its data.
 
-### Run locally
+## Current app areas
 
-```bash
-python -m http.server 8000
-```
+- **Maps:** create maps, create root/child/sibling topics, select/edit/delete topics, color-coded topic hierarchy.
+- **Docs:** create, edit and delete local notes/documents.
+- **Tasks:** create and edit tasks, set priority and due date, mark complete, delete.
+- **Sheets:** create local CSV sheets and edit the CSV content.
+- **More:** full-workspace JSON backup/restore and local dark-mode toggle.
 
-Open `http://localhost:8000`. Use a local HTTP server rather than opening `index.html` directly, because ES modules and service workers require an HTTP(S) origin.
+This is a functional foundation, not a claim of feature parity with Nice Mind. Advanced visual canvas gestures, rich-text editing, image/PDF attachments, presentation mode, OPML/FreeMind import/export and graph layouts remain future work.
 
-## Features
+## Build an APK from GitHub using only your phone
 
-- Root, child and sibling topic editing
-- Left/right hierarchical mind-map layout
-- Node notes, colors, priority and completion state
-- Collapse and expand branches
-- Outline, search and task views
-- Canvas pan and zoom; touch-friendly controls
-- Undo and redo
-- Multiple maps, duplicate, rename and delete
-- Local auto-save (IndexedDB), crash-safe flush, recovery copy for unreadable data
-- Big-map virtualised rendering
-- Import MindNest JSON, Markdown and OPML
-- Export MindNest JSON, Markdown, OPML, SVG and PNG
-- Bengali and English interface, light and dark themes
-- PWA manifest and offline app-shell cache
-- GitHub Actions tests and Pages deployment
+1. Create a new GitHub repository.
+2. For a phone-friendly one-file setup, upload `MindNest-Android-Native-CI-APK-Project.zip` to the repository root and commit it.
+3. Create `.github/workflows/android-ci.yml` in GitHub and paste the contents of the separately provided `MindNest-Android-CI.yml` file; commit. That push starts the workflow, which extracts the source ZIP in the runner and builds it.
+4. For later ZIP-only updates, replace the archive and commit. Alternatively, extract the project on your phone and upload all project files; then the runner builds those committed files directly.
+5. Open the repository's **Actions** tab and open the latest `MindNest Android CI` run.
+6. When the workflow finishes, open **Artifacts** and download:
+   - `MindNest-Debug-APK` — installable debug APK.
+   - `MindNest-Instrumentation-Test-APK` — Android test APK, useful for diagnostics (not the app to install).
+   - `MindNest-CI-Report-and-Test-Results` — CI report, logs, lint report and JUnit XML/HTML test results.
 
-## Data and privacy
+The workflow also runs for pull requests and can be started manually from **Actions → MindNest Android CI → Run workflow**.
 
-Maps are stored in the current browser profile's IndexedDB (large maps supported; older `localStorage` data is migrated automatically). The app does not upload map data to a server. There is no automatic multi-device sync. Export a MindNest JSON backup before clearing browser data or changing devices.
+## Local build
 
-## Current limitations
-
-This first release is a focused mind-map editor, not a complete Nice Mind replacement. It does not yet include a native Android APK, cloud sync, collaboration, AI generation, rich-text blocks, attachments, spreadsheet editing, arbitrary node drag positioning, or XMind/FreeMind import compatibility.
-
-## Upstream research and licensing
-
-The previous source-collector ZIP did not contain upstream repository source trees, and this build environment could not clone GitHub repositories. No upstream source code is copied into MindNest. The feature direction was informed by publicly available README and documentation pages for Orbit, TriliumNext, AFFiNE, Mindolph, Logseq, Drawnix, Pocket Trilium, and TriliumDroid. See [`UPSTREAM-SOURCE-REVIEW.md`](UPSTREAM-SOURCE-REVIEW.md) for links and design notes.
-
-MindNest's own code is licensed under the MIT License. Review upstream licenses before incorporating any third-party code in future changes.
-
-## Development checks
+Requirements: Android Studio with Android SDK Platform 36, JDK 17, and internet access for the first dependency download.
 
 ```bash
-node --check src/core.js
-node --check src/storage.js
-node --check src/app.js
-node --check sw.js
-node --test tests/*.test.js
+./gradlew assembleDebug
+./gradlew testDebugUnitTest
+./gradlew lintDebug
+./gradlew connectedDebugAndroidTest
 ```
+
+The included lightweight `gradlew` bootstrap uses an installed Gradle when available, otherwise it downloads Gradle 9.6.0. The GitHub workflow provisions Gradle directly with `gradle/actions/setup-gradle`, so it does not depend on a committed wrapper JAR.
+
+## CI checks
+
+On each commit, GitHub Actions runs:
+
+1. Gradle environment and dependency report.
+2. Unit tests for tree traversal and CSV parsing.
+3. Android Lint.
+4. Debug APK assembly and instrumentation APK assembly.
+5. Offline-policy guard (manifest permission and network/cloud dependency policy).
+6. APK ZIP/package-structure verification and SHA-256 hashing.
+7. Android emulator instrumented tests (launch, navigation, create-map UI flow, local database persistence, backup/restore, malformed-backup safety, offline permissions and private local storage).
+8. Markdown/JSON CI report generation even if an earlier check fails.
+
+A failed test does not prevent report and log artifacts from being uploaded. If the build stage fails, emulator tests are marked skipped and the CI report explains that outcome.
+
+## Tech stack
+
+- Kotlin 2.5.0
+- Android Gradle Plugin 9.4.1 / Gradle 9.6.0 / JDK 17
+- Jetpack Compose + Material 3
+- SQLiteOpenHelper (local database; no remote database)
+- JUnit 4 unit tests and AndroidX Compose/Espresso/UIAutomator instrumented tests
+
+Dependency versions are pinned, not dynamic. Upgrade them deliberately after checking their official compatibility notes.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Third-party AndroidX/Gradle components retain their own licenses.
