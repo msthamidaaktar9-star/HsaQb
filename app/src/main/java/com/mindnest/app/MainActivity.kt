@@ -530,7 +530,7 @@ private fun MindMapCanvas(
             Box(Modifier.horizontalScroll(horizontalScroll).verticalScroll(verticalScroll)) {
                 Box(Modifier.width(layout.width.dp).height(layout.height.dp)) {
                     Canvas(Modifier.fillMaxSize()) {
-                        val scale = density
+                        val scale = this.density
                         val positions = layout.nodes.associateBy { it.topic.id }
                         layout.links.forEach { link ->
                             val parent = positions[link.parentId] ?: return@forEach
