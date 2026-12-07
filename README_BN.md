@@ -12,15 +12,21 @@
 - Android Auto Backup বন্ধ রাখা হয়েছে।
 - অ্যাপ আনইনস্টল বা App Data clear করার আগে Backup Export করে রাখবেন।
 
-## বর্তমান ফিচার
+## বর্তমান ফিচার (v1.1.0)
 
-- **Maps:** Mind Map তৈরি, Root/Child/Sibling Topic, Topic নির্বাচন, Edit/Delete, রং-ভিত্তিক hierarchy।
-- **Docs:** লোকাল নোট/ডকুমেন্ট তৈরি, সম্পাদনা ও মুছে ফেলা।
-- **Tasks:** Task, Details, Priority, Due Date, Complete/Incomplete।
-- **Sheets:** CSV-ভিত্তিক ছোট Table তৈরি ও সম্পাদনা।
-- **More:** Full Workspace JSON Backup/Restore এবং Dark Mode।
+- **Mind Map home:** একাধিক map-এর তালিকা, map তৈরি/মুছে ফেলা এবং map-এর মধ্যে প্রবেশ।
+- **Visual Mind Map Canvas:** Root topic মাঝখানে, প্রথম স্তরের branch দুই পাশে পালাক্রমে, nested child branch একই পাশে; curved connector ও color-coded topic card। Canvas আড়াআড়ি/লম্বালম্বি scroll করা যায়।
+- **Topic editing:** Root/Child/Sibling topic যোগ, select, title ও note সম্পাদনা, ৭টি topic color, delete।
+- **Map / Outline switch:** visual canvas ও hierarchy outline-এর মধ্যে পরিবর্তন।
+- **Doc:** plain-text note/document তৈরি, সম্পাদনা ও মুছে ফেলা।
+- **Todo:** task details, priority, due date এবং complete/incomplete।
+- **Sheet:** CSV text table তৈরি ও সম্পাদনা; এটি এখনো formula spreadsheet নয়।
+- **Mine:** full workspace JSON backup/restore এবং session dark theme।
+- **Offline storage:** SQLite app-private database; কোনো Internet permission, account, cloud sync, AI, premium, billing বা বিজ্ঞাপন নেই।
 
-এটি Nice Mind-এর সম্পূর্ণ Feature Parity দাবি করছে না। Drag-and-drop infinite canvas, advanced rich-text, image/PDF attachment, presentation, OPML/FreeMind import-export এবং আরও layout ভবিষ্যতে যোগ করতে হবে।
+## Nice Mind-এর সঙ্গে পার্থক্য
+
+এটি এখন একটি visual two-sided mind-map editor-সহ native Android starter app, কিন্তু Nice Mind-এর সম্পূর্ণ feature parity নয়। এখনো drag-and-drop node reposition/reorder, multi-layout engine, relationship/callout/boundary/summary objects, rich-text document, formula spreadsheet, image/PDF attachment, presentation mode, OPML/FreeMind interchange, version history/trash এবং persistent appearance preference অনুপস্থিত। এগুলোকে ভবিষ্যৎ কাজ হিসেবে আলাদা করে চিহ্নিত রাখা হয়েছে।
 
 ## মোবাইল থেকে GitHub-এ APK তৈরি
 

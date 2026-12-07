@@ -1,6 +1,6 @@
 # ফোন থেকে GitHub-এ MindNest CI চালু করার নির্দেশনা
 
-এই প্রজেক্টে `push` হলেই GitHub Actions workflow স্বয়ংক্রিয়ভাবে রান হয়। ফোন থেকে সবচেয়ে কম ফাইল আপলোডের পদ্ধতি:
+এই প্রজেক্টের v1.1.0-তে Nice Mind-এর মতো visual two-sided Mind Map canvas, Root/Child/Sibling topic, Topic note/color এবং Map/Outline view যোগ হয়েছে। `push` হলেই GitHub Actions workflow স্বয়ংক্রিয়ভাবে রান হয়। ফোন থেকে সবচেয়ে কম ফাইল আপলোডের পদ্ধতি:
 
 1. GitHub-এ একটি খালি repository তৈরি করুন।
 2. Project ZIP-টি repository-র root-এ ঠিক এই নামে upload করুন: `MindNest-Android-Native-CI-APK-Project.zip`। Commit করুন। এই পর্যায়ে workflow ফাইল না থাকায় Actions run হবে না।

@@ -3,8 +3,9 @@
 | Layer | Test group | Coverage |
 |---|---|---|
 | Unit | `TreeOpsTest` | Parent-before-child ordering, stable depth values, orphan/cycle safety, 10,000-level tree traversal without recursion |
+| Unit | `MindMapLayoutEngineTest` | Node/connector mapping, alternating left/right branches, 10,000-level non-recursive layout |
 | Unit | `CsvCodecTest` | Quoted cells, commas, quotes, embedded newlines, CRLF/empty cells and malformed quote rejection |
-| Android feature | `MainActivityFeatureTest` | App launch, bottom navigation, create-map dialog and core areas visible |
+| Android feature | `MainActivityFeatureTest` | App launch, Nice Mind-style workspace tabs, create map, select root, add child, show canvas and switch to Outline |
 | Android data | `LocalDataFeatureTest` | SQLite create/edit/delete, completion state, persistence for all areas; full JSON backup/restore; malformed backup and failed transaction safety |
 | Android privacy | `OfflinePrivacyFeatureTest` | Installed package requests no network/broad-storage permissions, disables Android Auto Backup and stores DB under app-private data |
 | Static policy | `offline_guard.py` | No network/storage permission, no network/cloud SDKs, Android Auto Backup remains disabled |
@@ -22,6 +23,8 @@
 - Export a backup, clear app data on a test device, import the backup and compare all content.
 - Import malformed or unsupported JSON; confirm the existing workspace remains unchanged.
 - Use very long topic titles, emoji, Bengali text, RTL text and multi-line notes.
+- Open a map with many branches; confirm the central root is visible on first entry and both sides can be scrolled into view.
+- Verify selected topic color, note, child/sibling insertion and delete behavior after app relaunch.
 - Create a deep tree (10+ levels) and a large tree (1,000+ nodes); profile scrolling and rendering.
 - Rotate the device and switch dark/light theme; check dialogs and unsaved changes.
 - Test low-storage behavior and failed file-picker destinations.

@@ -13,15 +13,17 @@ This is an Android Studio / Kotlin / Jetpack Compose project. It builds an Andro
 - Android Auto Backup is disabled so app data is not silently handed to system cloud backup.
 - Export a JSON backup before uninstalling the app or clearing its data.
 
-## Current app areas
+## Current app areas (v1.1.0)
 
-- **Maps:** create maps, create root/child/sibling topics, select/edit/delete topics, color-coded topic hierarchy.
-- **Docs:** create, edit and delete local notes/documents.
-- **Tasks:** create and edit tasks, set priority and due date, mark complete, delete.
-- **Sheets:** create local CSV sheets and edit the CSV content.
-- **More:** full-workspace JSON backup/restore and local dark-mode toggle.
+- **Mind Map:** multiple maps; a visual two-sided branch canvas with a central root, alternating left/right first-level branches, nested branches, curved connectors and color-coded topic cards; root/child/sibling creation; topic selection, notes, seven colors, edit/delete; Map/Outline switch.
+- **Doc:** create, edit and delete local plain-text documents.
+- **Todo:** task details, priority, due date, completion and delete.
+- **Sheet:** basic CSV text tables (not a formula spreadsheet yet).
+- **Mine:** full-workspace JSON backup/restore and session dark-theme toggle.
 
-This is a functional foundation, not a claim of feature parity with Nice Mind. Advanced visual canvas gestures, rich-text editing, image/PDF attachments, presentation mode, OPML/FreeMind import/export and graph layouts remain future work.
+## Known differences from Nice Mind
+
+This is now a native Android app with a visual mind-map editor, but it is not complete feature parity. Drag-and-drop topic reposition/reorder, multiple layout engines, relationship/callout/boundary/summary objects, rich-text documents, formula spreadsheets, image/PDF attachments, presentation mode, OPML/FreeMind import-export, version history/trash and persistent appearance preferences are not implemented yet.
 
 ## Build an APK from GitHub using only your phone
 
@@ -48,7 +50,7 @@ Requirements: Android Studio with Android SDK Platform 37.1, JDK 17, and interne
 ./gradlew connectedDebugAndroidTest
 ```
 
-The included lightweight `gradlew` bootstrap uses an installed Gradle when available, otherwise it downloads Gradle 9.6.0. The GitHub workflow provisions Gradle directly with `gradle/actions/setup-gradle`, so it does not depend on a committed wrapper JAR.
+The included `gradlew` bootstrap uses an installed Gradle when available, otherwise it downloads Gradle 9.6.0. The GitHub workflow provisions Gradle directly with `gradle/actions/setup-gradle`, so it does not depend on a committed wrapper JAR.
 
 ## CI checks
 

@@ -5,14 +5,15 @@
 - `MainActivity.kt`: Native Compose entry point and primary workspace UI.
 - `data/Models.kt`: immutable local domain records.
 - `data/MindNestDatabase.kt`: SQLiteOpenHelper, schema, CRUD, transactional JSON backup/restore.
-- `domain/TreeOps.kt`: converts parent-linked topics into a depth-aware display sequence with orphan/cycle protection.
+- `domain/TreeOps.kt`: converts parent-linked topics into a depth-aware outline with orphan/cycle protection.
+- `domain/MindMapLayoutEngine.kt`: non-recursive layout algorithm that places the root centrally, alternates first-level branches left/right, allocates vertical space by leaf count, and returns node/connector coordinates for the Compose canvas.
 - `domain/CsvCodec.kt`: CSV parser/encoder for local sheet content.
 - `scripts/`: CI guard, task runner, APK verifier and report generator.
 - `.github/workflows/android-ci.yml`: push-triggered build, tests, emulator execution and artifact publication.
 
 ## Local-only data flow
 
-Compose UI → SQLiteOpenHelper → app-private `mindnest-local.db`.
+Compose UI (Maps list → visual branch canvas / Outline view; Doc, Todo, Sheet, Mine) → SQLiteOpenHelper → app-private `mindnest-local.db`.
 
 Backup/restore uses Android Storage Access Framework contracts (`CreateDocument` and `OpenDocument`). The app receives a temporary URI grant to the file selected by the user. No broad storage permission and no network permission are declared.
 
