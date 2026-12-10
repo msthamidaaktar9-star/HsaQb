@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.118 — Editor/Backup compile fixes (CI run #14 failure; re-run pending)
+
+* **Problem:** CI run #14 (commit 333cb6a, v0.2.117 source) and the instrumented run failed at `:app:compileDebugKotlin` (6 errors, exit 1); no test ran.
+* `QuestionEditorScreen.kt:65` — `"$containerLabelটি ..."`: the Bengali letter was parsed as part of the identifier. Changed to `"${containerLabel}টি ..."`.
+* `QuestionEditorScreen.kt:366/373/450` — `QuestionBlockCard` used `imageScope` that was not one of its parameters. Added `imageScope: ImageScope` to its signature and passed `imageScope = imageScope` from `QuestionEditorScreen`, so Chapter CQ screens keep using their own scope.
+* `BackupService.kt:378-379` — `Transactor` has no `prepare`; replaced with `connection.usePrepared("SELECT 1") { it.step() }` (same API as `DatabaseSnapshot.kt`). This also removes the "cannot infer type R" error.
+* No behavior, schema (Room v3) or test change. Not compiled locally; verify via CI.
+
+Files: `QuestionBank_RenderingPerformance_v0_2_118_ChapterCQ_Editor_Backup_Compile_Fixes.zip`, `Chapter_CQ_Like_Type_CQ_Plan_v3_19.txt`.
+
 ## 0.2.116 — CI and instrumented green; Room schema 3.json committed
 
 * **Result:** CI run #13 (commit 8cfa821): build success, 781 JVM unit tests / 0 failures, signed debug APK, release assemble OK, androidTest compile 0 errors. Instrumented run: 259/259 passed on emulator-5554 (Android 14, SDK 34); 20,000-row benchmark completed (import ~8.9k rows/s, FTS search 0.1-5 ms, consistency 19,800 questions = 19,800 FTS rows).

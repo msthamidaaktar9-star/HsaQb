@@ -13,8 +13,8 @@ android {
         applicationId = "com.questionbank.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 122
-        versionName = "0.2.117-chapter-cq-editor-backup-partial"
+        versionCode = 123
+        versionName = "0.2.118-chapter-cq-editor-backup-compile-fixes"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

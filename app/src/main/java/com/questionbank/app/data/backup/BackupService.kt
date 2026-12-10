@@ -376,8 +376,7 @@ class BackupService(
                         // First connection triggers Room migration + schema validation. The Room callback
                         // reinstalls canonical FTS/triggers on the migrated backup copy.
                         migrationDb.useReaderConnection { connection ->
-                            val statement = connection.prepare("SELECT 1")
-                            try { statement.step() } finally { statement.close() }
+                            connection.usePrepared("SELECT 1") { statement -> statement.step() }
                         }
                     } finally {
                         migrationDb.close()

@@ -1,3 +1,9 @@
+## Chapter CQ — editor/backup compile fixes 0.2.118 (source delivery; CI/instrumented re-run pending)
+
+CI run #14 (commit 333cb6a, the 0.2.117 source) and the instrumented run failed in `:app:compileDebugKotlin` with 6 Kotlin errors. 0.2.118 fixes them: stray Bengali letter in `$containerLabelটি` (now `${containerLabel}টি`), missing `imageScope` parameter on `QuestionBlockCard` (added and passed from `QuestionEditorScreen`), and `Transactor.prepare` in `BackupService.migrateLegacyDatabaseCopy` (now `connection.usePrepared(...)`). No behavior or schema change (Room v3).
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_118_ChapterCQ_Editor_Backup_Compile_Fixes.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_19.txt` · versionCode 123. **Not compiled locally; push and re-run CI + instrumented.**
+
 ## Chapter CQ — CI and instrumented tests green, Room schema 3.json committed 0.2.116
 
 GitHub Actions run #13 (commit 8cfa821): Gradle exit 0, 781 JVM unit tests (0 failures), debug APK built and signed, release assemble OK. Instrumented run (emulator API 34 / Android 14): 259 of 259 tests passed. The generated Room schema `app/schemas/.../3.json` (Room schema version 3, 37 tables) from that CI artifact is now committed in this ZIP. No production code change versus 0.2.115.

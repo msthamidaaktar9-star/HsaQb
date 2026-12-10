@@ -62,7 +62,7 @@ private fun resultText(result: SaveResult?, containerLabel: String): String? = w
     SaveResult.Empty -> "কমপক্ষে একটি প্রশ্নের লেখা দিন।"
     is SaveResult.MissingQuestionText -> "${result.label.letter}) এর উত্তর লেখা আছে, কিন্তু প্রশ্ন খালি। প্রশ্ন লিখুন বা উত্তরটি মুছুন।"
     is SaveResult.TooLong -> "${result.field} অনেক বড় (সর্বোচ্চ ${QuestionRules.MAX_TEXT_LENGTH} অক্ষর)।"
-    SaveResult.TopicMissing -> "$containerLabelটি আর নেই। আপনার লেখা ড্রাফটে আছে; ফিরে গিয়ে আবার চেষ্টা করুন।"
+    SaveResult.TopicMissing -> "${containerLabel}টি আর নেই। আপনার লেখা ড্রাফটে আছে; ফিরে গিয়ে আবার চেষ্টা করুন।"
     is SaveResult.Failed -> com.questionbank.app.domain.question.SaveFailureText.message(result.reason, "কিছুই হারায়নি, আপনার লেখা ড্রাফটে আছে")
 }
 
@@ -313,6 +313,7 @@ fun QuestionEditorScreen(
                             categories = categories.map { EdCategoryOption(it.categoryId, it.name, it.isArchived != 0L) },
                             onAddCategory = viewModel::addCategory,
                             pipeline = imagePipeline,
+                            imageScope = imageScope,
                             imageImportTracker = imageImportTracker,
                             canDelete = visible.size > 1,
                             labelOptions = if (full) freeSlots.map { it to CqLabel.entries[it].letter } else emptyList(),
@@ -348,6 +349,7 @@ private fun QuestionBlockCard(
     categories: List<EdCategoryOption>,
     onAddCategory: suspend (String) -> Boolean,
     pipeline: ImagePipeline,
+    imageScope: ImageScope,
     imageImportTracker: ImageImportTracker,
     canDelete: Boolean,
     labelOptions: List<Pair<Int, String>>,
