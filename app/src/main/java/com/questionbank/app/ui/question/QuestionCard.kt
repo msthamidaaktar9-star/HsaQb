@@ -82,6 +82,7 @@ fun QuestionCard(
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onCopy: (() -> Unit)? = null,
+    onDetail: (() -> Unit)? = null,
     categories: List<CqCategory> = emptyList(),
     onSetStimulusCategories: ((List<String>, (Boolean) -> Unit) -> Unit)? = null,
 ) {
@@ -206,7 +207,7 @@ fun QuestionCard(
                 )
                 Spacer(Modifier.width(4.dp))
                 TypeCqRatingBadge(QuestionCardRules.rating(group))
-                if (onEdit != null || onDelete != null || onCopy != null || group.stimulusId != null) {
+                if (onEdit != null || onDelete != null || onCopy != null || onDetail != null || group.stimulusId != null) {
                     Spacer(Modifier.width(5.dp))
                     Box {
                         Box(
@@ -221,6 +222,9 @@ fun QuestionCard(
                             Text("⋮", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            if (onDetail != null) {
+                                DropdownMenuItem(text = { Text("বিস্তারিত খুলুন") }, onClick = { menuOpen = false; onDetail() })
+                            }
                             if (onEdit != null) {
                                 DropdownMenuItem(text = { Text("প্রশ্ন সম্পাদনা") }, onClick = { menuOpen = false; onEdit() })
                             }

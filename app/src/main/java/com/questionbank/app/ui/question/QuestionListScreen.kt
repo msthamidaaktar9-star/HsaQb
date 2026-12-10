@@ -356,6 +356,7 @@ internal fun CqCardList(
     imagePipeline: ImagePipeline,
     onSetCategories: (SavedGroup, List<String>, (Boolean) -> Unit) -> Unit,
     imageScope: ImageScope = ImageScope.TYPE_CQ,
+    onDetail: ((SavedGroup) -> Unit)? = null,
 ) {
     val pageSize = 40
     var shown by rememberSaveable { mutableStateOf(pageSize) }
@@ -383,6 +384,7 @@ internal fun CqCardList(
                 onEdit = onEdit?.let { action -> { action(group) } },
                 onDelete = onDelete?.let { action -> { action(group) } },
                 onCopy = onCopy?.let { action -> { action(group) } },
+                onDetail = onDetail?.let { action -> { action(group) } },
             )
         }
         if (shown < groups.size) item(key = "load-more", contentType = "load-more") {

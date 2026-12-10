@@ -36,6 +36,7 @@ fun QuestionDetailScreen(
     imagePipeline: ImagePipeline,
     onEdit: () -> Unit,
     onBack: () -> Unit,
+    imageScope: ImageScope = ImageScope.TYPE_CQ,
 ) {
     var group by remember(topicId, groupKey) { mutableStateOf<SavedGroup?>(null) }
     var loading by remember(topicId, groupKey) { mutableStateOf(true) }
@@ -64,7 +65,7 @@ fun QuestionDetailScreen(
                     }
                     data.stimulusImages.sortedBy { it.position }.forEach { image ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            MediaThumbnail(imagePipeline, image.imageId, ImageScope.TYPE_CQ)
+                            MediaThumbnail(imagePipeline, image.imageId, imageScope)
                             Column {
                                 Text("উদ্দীপক ছবি · ${image.placement}")
                                 Text("ক্রম ${image.position + 1}", style = MaterialTheme.typography.labelSmall)
@@ -80,7 +81,7 @@ fun QuestionDetailScreen(
                             Text("সমাধান", style = MaterialTheme.typography.labelLarge)
                             parts.forEach { part ->
                                 if (part.partType == "TEXT") RichLatexText(part.textContent.orEmpty(), Modifier.fillMaxWidth())
-                                else part.imageId?.let { MediaThumbnail(imagePipeline, it, ImageScope.TYPE_CQ) }
+                                else part.imageId?.let { MediaThumbnail(imagePipeline, it, imageScope) }
                             }
                         }
                         if (question.boards.isNotEmpty()) Text("বোর্ড/সাল: " + question.boards.joinToString { "${it.boardCode} ${it.year}" }, style = MaterialTheme.typography.labelSmall)

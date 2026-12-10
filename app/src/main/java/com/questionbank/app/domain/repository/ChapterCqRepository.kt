@@ -37,6 +37,7 @@ interface ChapterCqRepository {
     fun observeSubjects(): Flow<List<ChapterCqSubjectsEntity>>
     fun observeSubjectRows(): Flow<List<HierarchyRow>>
     fun observeChapters(subjectId: String): Flow<List<ChapterCqChaptersEntity>>
+    suspend fun subjectIdForChapter(chapterId: String): String?
     fun observeChapterRows(subjectId: String): Flow<List<HierarchyRow>>
     fun observeStimuli(chapterId: String): Flow<List<ChapterCqStimuliEntity>>
     fun observeCategories(): Flow<List<ChapterCqQuestionCategoriesEntity>>

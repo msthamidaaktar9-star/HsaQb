@@ -70,6 +70,9 @@ fun ChapterCqQuestionListScreen(
     onSelectionChange: (List<String>, Boolean) -> Unit,
     onGroupsChanged: () -> Unit,
     onOpenLegacyWorkspace: () -> Unit,
+    onAddQuestion: () -> Unit = {},
+    onEditQuestion: (SavedGroup) -> Unit = {},
+    onOpenDetail: (SavedGroup) -> Unit = {},
     onBack: () -> Unit,
     onCrumbClick: (Int) -> Unit,
 ) {
@@ -210,8 +213,7 @@ fun ChapterCqQuestionListScreen(
         },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            // Step F supplies the full-screen shared editor. Until then, explicitly keep this action disabled.
-            Button(onClick = {}, enabled = false) { Text("+QA") }
+            Button(onClick = onAddQuestion) { Text("+QA") }
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -235,23 +237,25 @@ fun ChapterCqQuestionListScreen(
                     is SearchUiState.Results -> if (visibleGroups.isEmpty()) EmptyMessage("কোনো প্রশ্ন পাওয়া যায়নি।") else
                         CqCardList(
                             groups = visibleGroups, boards = boards, categories = categories,
-                            onEdit = null, onDelete = viewModel::deleteGroup,
+                            onEdit = onEditQuestion, onDelete = viewModel::deleteGroup,
                             onCopy = if ("duplicate" in enabledMenuActions) viewModel::duplicateGroup else null,
                             selectedKeys = selectedKeys, onToggle = onToggleSelected,
                             imagePipeline = imagePipeline,
                             onSetCategories = viewModel::setStimulusCategories,
                             imageScope = CqScopeSpec.CHAPTER.imageScope,
+                            onDetail = onOpenDetail,
                         )
                 }
                 visibleGroups.isEmpty() -> EmptyMessage("এই অধ্যায়ে এখনো কোনো প্রশ্ন নেই।")
                 else -> CqCardList(
                     groups = visibleGroups, boards = boards, categories = categories,
-                    onEdit = null, onDelete = viewModel::deleteGroup,
+                    onEdit = onEditQuestion, onDelete = viewModel::deleteGroup,
                     onCopy = if ("duplicate" in enabledMenuActions) viewModel::duplicateGroup else null,
                     selectedKeys = selectedKeys, onToggle = onToggleSelected,
                     imagePipeline = imagePipeline,
                     onSetCategories = viewModel::setStimulusCategories,
                     imageScope = CqScopeSpec.CHAPTER.imageScope,
+                    onDetail = onOpenDetail,
                 )
             }
         }

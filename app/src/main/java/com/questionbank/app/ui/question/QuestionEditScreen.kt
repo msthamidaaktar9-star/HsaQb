@@ -59,6 +59,7 @@ fun QuestionEditScreen(
     onSaved: () -> Unit,
     onBack: () -> Unit,
     onManageCategories: () -> Unit,
+    imageScope: ImageScope = ImageScope.TYPE_CQ,
 ) {
     var askDiscard by rememberSaveable { mutableStateOf(false) }
     var stimulusPreviewOpen by rememberSaveable { mutableStateOf(false) }
@@ -178,7 +179,7 @@ fun QuestionEditScreen(
                 if (viewModel.hasStimulus) {
                     val stimulusTopAdder = rememberStimulusImageAdder(
                         pipeline = imagePipeline,
-                        imageScope = ImageScope.TYPE_CQ,
+                        imageScope = imageScope,
                         images = viewModel.stimulusImages,
                         enabled = !viewModel.saving,
                         onChange = viewModel::changeStimulusImages,
@@ -188,7 +189,7 @@ fun QuestionEditScreen(
                     )
                     val stimulusBottomAdder = rememberStimulusImageAdder(
                         pipeline = imagePipeline,
-                        imageScope = ImageScope.TYPE_CQ,
+                        imageScope = imageScope,
                         images = viewModel.stimulusImages,
                         enabled = !viewModel.saving,
                         onChange = viewModel::changeStimulusImages,
@@ -215,7 +216,7 @@ fun QuestionEditScreen(
                     EdTagChips(viewModel.stimulusBoards, catalog, !viewModel.saving, viewModel::changeStimulusBoards)
                     EdStimulusImages(
                         pipeline = imagePipeline,
-                        imageScope = ImageScope.TYPE_CQ,
+                        imageScope = imageScope,
                         images = viewModel.stimulusImages,
                         enabled = !viewModel.saving && !stimulusTopAdder.importing && !stimulusBottomAdder.importing,
                         adder = stimulusTopAdder,
@@ -236,7 +237,7 @@ fun QuestionEditScreen(
                     )
                     EdStimulusImages(
                         pipeline = imagePipeline,
-                        imageScope = ImageScope.TYPE_CQ,
+                        imageScope = imageScope,
                         images = viewModel.stimulusImages,
                         enabled = !viewModel.saving && !stimulusTopAdder.importing && !stimulusBottomAdder.importing,
                         adder = stimulusBottomAdder,
@@ -283,7 +284,7 @@ fun QuestionEditScreen(
                     var solutionPreviewOpen by rememberSaveable(label.letter) { mutableStateOf(false) }
                     val solutionStartAdder = rememberSolutionImageAdder(
                         pipeline = imagePipeline,
-                        imageScope = ImageScope.TYPE_CQ,
+                        imageScope = imageScope,
                         parts = viewModel.solutionPartsByLabel[i],
                         enabled = !viewModel.saving,
                         onChange = { viewModel.changeSolutionImageParts(label, it) },
@@ -293,7 +294,7 @@ fun QuestionEditScreen(
                     )
                     val solutionEndAdder = rememberSolutionImageAdder(
                         pipeline = imagePipeline,
-                        imageScope = ImageScope.TYPE_CQ,
+                        imageScope = imageScope,
                         parts = viewModel.solutionPartsByLabel[i],
                         enabled = !viewModel.saving,
                         onChange = { viewModel.changeSolutionImageParts(label, it) },
@@ -374,7 +375,7 @@ fun QuestionEditScreen(
                             EdThumbnail(
                                 pipeline = imagePipeline,
                                 imageId = part.imageId,
-                                imageScope = ImageScope.TYPE_CQ,
+                                imageScope = imageScope,
                                 enabled = !viewModel.saving && !solutionImageImporting,
                                 onReplace = { solutionStartAdder.pick(part.partId) },
                                 onRemove = {

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.116 — CI and instrumented green; Room schema 3.json committed
+
+* **Result:** CI run #13 (commit 8cfa821): build success, 781 JVM unit tests / 0 failures, signed debug APK, release assemble OK, androidTest compile 0 errors. Instrumented run: 259/259 passed on emulator-5554 (Android 14, SDK 34); 20,000-row benchmark completed (import ~8.9k rows/s, FTS search 0.1-5 ms, consistency 19,800 questions = 19,800 FTS rows).
+* Added `app/schemas/com.questionbank.app.data.local.QuestionBankDatabase/3.json`, the Room-generated schema from the CI artifact (version 3, 37 entities). `1.json` and `2.json` are byte-identical to the CI copies.
+* No production or test source change versus 0.2.115; version and plan metadata only.
+* Release readiness: still not release-ready; the open Part 2/3 and E2 items remain (plan §২১.৪, §২৫).
+
+Files: `QuestionBank_RenderingPerformance_v0_2_116_ChapterCQ_CI_Green_Schema3.zip`, `Chapter_CQ_Like_Type_CQ_Plan_v3_17.txt`.
+
 ## 0.2.115 — instrumented test assertion fixes (2 of 259 failed; re-run pending)
 
 * **Problem:** with CI green, the instrumented run (emulator-5554, API 14) executed 259 tests: 257 passed, 2 failed.
@@ -479,3 +488,12 @@ Files: `QuestionBank_RenderingPerformance_v0_2_112_ChapterCQ_Audit_Fixes.zip`, `
 ## সূত্রের পর লেখা নিচের লাইনে ভেঙে যাওয়া (দ্রুত সমাধান)
 - যে লাইনে সূত্র আছে, তার সাধারণ লেখা এখন শব্দ ধরে ভেঙে FlowRow-তে বসে (`splitProseForFlow`), তাই সূত্রের পাশে যতটুকু জায়গা আছে ততটুকুতে লেখা শুরু হয়ে শব্দের মাঝে লাইন ভাঙে।
 - সূত্র ছাড়া লাইন আগের মতোই একটা Text।
+
+
+## 2026-12-10 — v0.2.117 Chapter CQ partial source patch
+
+- Added Chapter shared New/Edit/Detail route wiring, canonical draft scope mapping and Chapter image scope.
+- Routed Global Search Chapter results to the new detail route.
+- Added source for migrating legacy v1/v2 backup database copies through Room 1→2→3 migrations.
+- Added draft mapping JVM test source and legacy backup migration Android test source.
+- **Not release-ready:** Gradle/Android tests were not run in this environment; UI Paging, atomic clipboard, device parity/performance and real backup archive/media acceptance remain open.
