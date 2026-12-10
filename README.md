@@ -1,3 +1,9 @@
+## Chapter CQ — instrumented test assertion fixes 0.2.115 (source delivery; instrumented re-run pending)
+
+CI is green. The instrumented run now compiles and runs: 257 of 259 tests passed, 2 failed, both because the test expectations were wrong (no production bug found): `RoomRuntimeTest.installedObjectsMatchInstaller` still expected 36 ordinary tables, but schema v3 has 37 (`chapter_cq_stimulus_category_links` was added); `ChapterCqQuestionStoreTest.stimulusAndSingleQuestionCategoriesArePersistedInTheirOwnChapterLinks` asserted the stimulus group still matches the stimulus-category filter after that test had cleared its stimulus categories. Both tests fixed; no production code change.
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_115_ChapterCQ_AndroidTest_Assertion_Fixes.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_16.txt` · versionCode 120.
+
 ## Chapter CQ — androidTest compile fix 0.2.114 (source delivery; CI/instrumented re-run pending)
 
 CI run #11 (commit a3deb8e) now compiles the main source and builds a signed debug APK (0.2.113 fixes worked). The instrumented run still failed: `:app:compileDebugAndroidTestKotlin` could not resolve `chapterCqFtsMatch` in `ChapterCqQuestionStoreTest` (missing import of the extension function `com.questionbank.app.data.local.chapterCqFtsMatch`). 0.2.114 adds that import. No production code change; Room schema stays v3.

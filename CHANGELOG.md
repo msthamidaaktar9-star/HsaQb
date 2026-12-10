@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.115 — instrumented test assertion fixes (2 of 259 failed; re-run pending)
+
+* **Problem:** with CI green, the instrumented run (emulator-5554, API 14) executed 259 tests: 257 passed, 2 failed.
+* `RoomRuntimeTest.installedObjectsMatchInstaller` (RoomRuntimeTest.kt:88): `expected:<36> but was:<37>`. The expected ordinary-table count was stale; schema v3 added `chapter_cq_stimulus_category_links` (v1: 35, v2: +`type_cq_stimulus_category_links` = 36, v3: +chapter = 37). Updated the constant to 37 (confirmed against exported 1/2/3.json).
+* `ChapterCqQuestionStoreTest.stimulusAndSingleQuestionCategoriesArePersistedInTheirOwnChapterLinks` (line 307): asserted the stimulus group was found by `stimulusCategoryId` filtering *after* the test had cleared that stimulus's categories. `QuestionSearchRules` correctly matches a stimulus group only by its stimulus category links. Test now asserts the match before clearing and the non-match after clearing; the single question keeps matching.
+* Test source only; no production, schema (Room v3) or behavior change.
+
+Files: `QuestionBank_RenderingPerformance_v0_2_115_ChapterCQ_AndroidTest_Assertion_Fixes.zip`, `Chapter_CQ_Like_Type_CQ_Plan_v3_16.txt`.
+
 ## 0.2.114 — androidTest compile fix (instrumented run failure; re-run pending)
 
 * **Problem:** after 0.2.113, CI run #11 compiled main and produced a signed debug APK, but the instrumented run (and the androidTest compile step) failed at `:app:compileDebugAndroidTestKotlin`: `ChapterCqQuestionStoreTest.kt:61` and `:243` — `Unresolved reference 'chapterCqFtsMatch' on receiver of type 'QuestionBankDatabase'`. No instrumented test ran.

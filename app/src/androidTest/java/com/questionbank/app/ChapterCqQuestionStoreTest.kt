@@ -296,15 +296,24 @@ class ChapterCqQuestionStoreTest {
         val single = store.observeGroups("cc1").first().single { it.subQuestions.single().id == "q-category-single" }
         assertEquals(listOf("cat1"), single.subQuestions.single().categoryIds)
 
+        // Filter while the links exist: the stimulus group matches by its stimulus categories, the single question by its own.
+        val linkedGroups = store.observeGroups("cc1").first()
+        val linkedOutcome = store.search("cc1", "", com.questionbank.app.domain.question.BoardFilter(stimulusCategoryId = "cat1"), linkedGroups)
+        assertTrue(linkedOutcome is com.questionbank.app.domain.question.SearchOutcome.Found)
+        val linkedFound = (linkedOutcome as com.questionbank.app.domain.question.SearchOutcome.Found).groups
+        assertTrue(linkedFound.any { it.stimulusId == "stim-category" })
+        assertTrue(linkedFound.any { it.subQuestions.singleOrNull()?.id == "q-category-single" })
+
         assertTrue(store.setStimulusCategories("cc1", "stim-category", null, emptyList()))
         val cleared = store.observeGroups("cc1").first().single { it.stimulusId == "stim-category" }
         assertTrue(cleared.stimulusCategoryIds.isEmpty())
 
+        // After clearing the stimulus links, the stimulus group must no longer match; the single question keeps matching.
         val allGroups = store.observeGroups("cc1").first()
         val filtered = store.search("cc1", "", com.questionbank.app.domain.question.BoardFilter(stimulusCategoryId = "cat1"), allGroups)
         assertTrue(filtered is com.questionbank.app.domain.question.SearchOutcome.Found)
         val filteredGroups = (filtered as com.questionbank.app.domain.question.SearchOutcome.Found).groups
-        assertTrue(filteredGroups.any { it.stimulusId == "stim-category" })
+        assertFalse(filteredGroups.any { it.stimulusId == "stim-category" })
         assertTrue(filteredGroups.any { it.subQuestions.singleOrNull()?.id == "q-category-single" })
     }
 
