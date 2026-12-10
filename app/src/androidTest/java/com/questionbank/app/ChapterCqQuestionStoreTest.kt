@@ -6,6 +6,7 @@ import androidx.room.useWriterConnection
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.questionbank.app.data.local.QuestionBankDatabase
+import com.questionbank.app.data.local.chapterCqFtsMatch
 import com.questionbank.app.data.local.entity.AppMetadataEntity
 import com.questionbank.app.data.local.entity.BoardCatalogEntity
 import com.questionbank.app.data.local.entity.ChapterCqChaptersEntity

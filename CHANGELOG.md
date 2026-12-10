@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.114 — androidTest compile fix (instrumented run failure; re-run pending)
+
+* **Problem:** after 0.2.113, CI run #11 compiled main and produced a signed debug APK, but the instrumented run (and the androidTest compile step) failed at `:app:compileDebugAndroidTestKotlin`: `ChapterCqQuestionStoreTest.kt:61` and `:243` — `Unresolved reference 'chapterCqFtsMatch' on receiver of type 'QuestionBankDatabase'`. No instrumented test ran.
+* **Fix:** added `import com.questionbank.app.data.local.chapterCqFtsMatch` (top-level extension in `ChapterCqFtsSearch.kt`) to `ChapterCqQuestionStoreTest.kt`. Test-source only; no production, schema (Room v3) or behavior change.
+
+Files: `QuestionBank_RenderingPerformance_v0_2_114_ChapterCQ_AndroidTest_Compile_Fix.zip`, `Chapter_CQ_Like_Type_CQ_Plan_v3_15.txt`.
+
 ## 0.2.113 — Chapter CQ compile fixes (CI + instrumented build failure; re-run pending)
 
 * **Problem:** CI run #10 and the instrumented run failed at `:app:compileDebugKotlin` (42 errors, Gradle exit code 1). No debug APK was produced (apksigner: `app-debug.apk` not found) and no instrumented test ran.

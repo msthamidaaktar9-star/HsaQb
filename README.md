@@ -1,3 +1,9 @@
+## Chapter CQ — androidTest compile fix 0.2.114 (source delivery; CI/instrumented re-run pending)
+
+CI run #11 (commit a3deb8e) now compiles the main source and builds a signed debug APK (0.2.113 fixes worked). The instrumented run still failed: `:app:compileDebugAndroidTestKotlin` could not resolve `chapterCqFtsMatch` in `ChapterCqQuestionStoreTest` (missing import of the extension function `com.questionbank.app.data.local.chapterCqFtsMatch`). 0.2.114 adds that import. No production code change; Room schema stays v3.
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_114_ChapterCQ_AndroidTest_Compile_Fix.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_15.txt` · versionCode 119. **Not compiled locally; push and re-run the instrumented workflow.**
+
 ## Chapter CQ — compile fixes 0.2.113 (source delivery; CI/instrumented re-run pending)
 
 GitHub Actions run #10 (commit 70dba89) and the instrumented run both failed in `:app:compileDebugKotlin` with 42 Kotlin errors, all introduced by the 0.2.112 source-only delivery (which had never been compiled). 0.2.113 fixes them: `setOf(...)[x]` -> `mapOf(...)[x]` in `ChapterCqDataDao`, `!it.isArchived` -> `it.isArchived == 0L` (Long) in `ChapterCqQuestionStoreImpl`, missing `SubQuestionInput` import, and positional lambda arguments for the function-typed `withImageCleanup` / `withCascadeMediaJournal` properties (named arguments are not allowed on function types). No behavior or schema change (Room schema stays v3).
