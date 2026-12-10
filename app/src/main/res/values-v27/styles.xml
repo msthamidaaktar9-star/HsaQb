@@ -1,6 +1,0 @@
-<resources>
-    <!-- windowLightNavigationBar needs API 27+, so it lives in a versioned folder. -->
-    <style name="Theme.MindNest" parent="Theme.MindNest.Base">
-        <item name="android:windowLightNavigationBar">true</item>
-    </style>
-</resources>

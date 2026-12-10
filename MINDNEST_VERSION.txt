@@ -1,5 +1,0 @@
-MindNest Android
-Version: 1.1.0
-Application ID: com.mindnest.app
-Project type: Native Android (Kotlin + Jetpack Compose)
-Product policy: Offline-only; no cloud, AI, ads, premium, account or billing.
