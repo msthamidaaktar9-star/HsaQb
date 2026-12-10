@@ -183,12 +183,12 @@ class ChapterCqRepositoryImpl(
         val (deleted, removed) = try {
             beforeWrite()
             withCascadeMediaJournal(
-                collectImageIds = {
+                {
                     ids.chunked(100).flatMap { chunk ->
                         dao.imageIdsInSubjects(chunk) + dao.editorDraftJsonInSubjects(chunk).flatMap(::draftImageIds)
                     }.distinct()
                 },
-                commitDatabase = { dao.deleteSubjectsWithContents(ids) },
+                { dao.deleteSubjectsWithContents(ids) },
             )
         } catch (cancelled: CancellationException) {
             throw cancelled

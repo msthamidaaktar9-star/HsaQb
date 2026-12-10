@@ -23,6 +23,7 @@ import com.questionbank.app.domain.question.CqLabel
 import com.questionbank.app.data.local.entity.*
 import com.questionbank.app.data.local.dao.ChapterCqQuestionWriteBundle
 import com.questionbank.app.domain.question.QuestionGroupKey
+import com.questionbank.app.domain.question.SubQuestionInput
 import com.questionbank.app.domain.question.BoardItem
 import com.questionbank.app.domain.question.BoardRules
 import com.questionbank.app.domain.question.BoardFilter
@@ -206,7 +207,7 @@ class ChapterCqQuestionStoreImpl(
         if (!hasStimulus && (snapshot.stimulusCategoryIds.isNotEmpty() || checked.stimulusBoards.isNotEmpty())) {
             return SaveResult.Failed("উদ্দীপক ছাড়া উদ্দীপকের বোর্ড/ক্যাটাগরি রাখা যাবে না")
         }
-        val availableBoards = sharedDao.observeBoards().first().filter { !it.isArchived }.map { it.code }.toSet()
+        val availableBoards = sharedDao.observeBoards().first().filter { it.isArchived == 0L }.map { it.code }.toSet()
         val allTags = checked.stimulusBoards + checked.boards.values.flatten()
         val unknown = allTags.firstOrNull { it.boardCode !in availableBoards }
         if (unknown != null) return SaveResult.Failed("অজানা বা নিষ্ক্রিয় বোর্ড: ${unknown.boardCode}")
@@ -267,8 +268,8 @@ class ChapterCqQuestionStoreImpl(
             val draftOwnerId = com.questionbank.app.domain.cq.CqScopeSpec.CHAPTER.newDraftOwnerId(containerId)
             val draftKey = com.questionbank.app.domain.cq.CqScopeSpec.CHAPTER.editorDraftKey(draftOwnerId)
             val (saved, _) = withImageCleanup(
-                collectImageIds = { draftImageIds(sharedDao.metadata(draftKey)).toList() },
-                commitDatabase = {
+                { draftImageIds(sharedDao.metadata(draftKey)).toList() },
+                {
                     beforeWrite()
                     dao.saveChapterGroup(containerId, stimulusRow, stimulusBoardRows, stimulusImageRows,
                         stimulusCategoryIds, bundles, draftKey)
@@ -383,11 +384,11 @@ class ChapterCqQuestionStoreImpl(
             val singleIds = (parsedGroup as? QuestionGroupKey.Parsed.Single)?.let { listOf(it.id) }.orEmpty()
             val stimulusIds = (parsedGroup as? QuestionGroupKey.Parsed.Stimulus)?.let { listOf(it.id) }.orEmpty()
             val (saved, _) = withImageCleanup(
-                collectImageIds = {
+                {
                     dao.imageIdsForQuestionGroupsInChapter(containerId, singleIds, stimulusIds) +
                         draftImageIds(sharedDao.metadata(actualDraftKey)).toList()
                 },
-                commitDatabase = {
+                {
                     beforeWrite()
                     dao.updateChapterGroup(
                         chapterId = containerId,
@@ -513,11 +514,11 @@ class ChapterCqQuestionStoreImpl(
 
         return try {
             val (deleted, _) = withImageCleanup(
-                collectImageIds = {
+                {
                     dao.imageIdsForQuestionGroupsInChapter(containerId, singleQuestionIds, stimulusIds) +
                         dao.editorDraftJsonForGroups(containerId, singleQuestionIds, stimulusIds).flatMap(::draftImageIds)
                 },
-                commitDatabase = {
+                {
                     beforeWrite()
                     dao.deleteQuestionGroupsInChapter(containerId, singleQuestionIds, stimulusIds)
                 },

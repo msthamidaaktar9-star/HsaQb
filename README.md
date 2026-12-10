@@ -1,3 +1,9 @@
+## Chapter CQ — compile fixes 0.2.113 (source delivery; CI/instrumented re-run pending)
+
+GitHub Actions run #10 (commit 70dba89) and the instrumented run both failed in `:app:compileDebugKotlin` with 42 Kotlin errors, all introduced by the 0.2.112 source-only delivery (which had never been compiled). 0.2.113 fixes them: `setOf(...)[x]` -> `mapOf(...)[x]` in `ChapterCqDataDao`, `!it.isArchived` -> `it.isArchived == 0L` (Long) in `ChapterCqQuestionStoreImpl`, missing `SubQuestionInput` import, and positional lambda arguments for the function-typed `withImageCleanup` / `withCascadeMediaJournal` properties (named arguments are not allowed on function types). No behavior or schema change (Room schema stays v3).
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_113_ChapterCQ_Compile_Fixes.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_14.txt` · versionCode 118. **Not yet compiled or run locally; push and re-run CI to verify.**
+
 ## Chapter CQ — audit fixes 0.2.112 (source delivery; not release-ready)
 
 This update re-audits the v0.2.111 Chapter CQ code and fixes the shared card image-scope bug, paper-snapshot delete wording, clipboard cut fail-closed behavior, concurrent group-save ID/order allocation, partial stale-subject cascade deletion, and the Chapter JSON topic-loss preview warning. It adds regression test source for the concurrent save, stale cascade selection and JSON preview warning.

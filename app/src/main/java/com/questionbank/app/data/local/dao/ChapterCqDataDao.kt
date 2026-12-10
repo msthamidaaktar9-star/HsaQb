@@ -935,7 +935,7 @@ abstract class ChapterCqDataDao {
         }
         val allocator = FtsIdAllocator(maxFtsId())
         val nextGroupSortOrder = nextQuestionSortOrder(chapterId)
-        questionRows.sortedBy { setOf("ক" to 1, "খ" to 2, "গ" to 3, "ঘ" to 4)[it.question.subquestionLabel] ?: 9 }
+        questionRows.sortedBy { mapOf("ক" to 1, "খ" to 2, "গ" to 3, "ঘ" to 4)[it.question.subquestionLabel] ?: 9 }
             .forEach { bundle ->
                 val q = bundle.question.copy(ftsId = allocator.next(), sortOrder = nextGroupSortOrder)
                 check(saveQuestionBundleBody(q, bundle.solutionParts, bundle.questionBoards, bundle.questionCategories)) {
