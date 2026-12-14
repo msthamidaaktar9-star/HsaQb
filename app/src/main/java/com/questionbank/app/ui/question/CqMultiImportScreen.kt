@@ -1,5 +1,6 @@
 package com.questionbank.app.ui.question
 
+import com.questionbank.app.domain.cqimport.CqImportDraftAdapter
 import com.questionbank.app.media.ImageScope
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -369,6 +370,11 @@ private fun MultiPreviewItemBlock(
                 boards = boards,
                 imagePipeline = imagePipeline,
                 imageScope = ImageScope.TYPE_CQ, // multi-topic import exists only in Type CQ
+            )
+        }
+        ImportConceptRow(item.concept, item.canAdd) { file ->
+            MediaFullWidthImage(
+                imagePipeline, CqImportDraftAdapter.pendingImageId(file), ImageScope.TYPE_CQ, description = "কনসেপ্টের ছবি",
             )
         }
         item.errors.forEach { MultiIssueLine(true, it) }

@@ -1,6 +1,10 @@
-## Latest source delivery - 0.2.161 (step ফ২: "concept" in the import JSON)
+## Latest source delivery - 0.2.162 (step ফ৩: concept shown in the import preview)
 
-The importer reads and checks `concept` but does not yet show (ফ৩) or save (ফ৪) it. Plan: `Concept_Folder_Import_Plan_v7.txt`. Not compiled or run here.
+Concepts are shown but not yet saved (ফ৪). Plan: `Concept_Folder_Import_Plan_v8.txt`. Not compiled or run here.
+
+## Previous source delivery - 0.2.161 (step ফ২: "concept" in the import JSON)
+
+The importer reads and checks `concept` but does not yet show (ফ৩) or save (ফ৪) it. Plan then: v7. Not compiled or run here.
 
 ## Previous source delivery - 0.2.160 (fix of the one failed JVM test of step ফ১-খ)
 

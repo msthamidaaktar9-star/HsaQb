@@ -51,6 +51,7 @@ import androidx.lifecycle.LifecycleOwner
 import com.questionbank.app.domain.cqimport.AiNoteMatcher
 import com.questionbank.app.domain.cqimport.BoardDecision
 import com.questionbank.app.domain.cqimport.CqImportBoards
+import com.questionbank.app.domain.cqimport.CqImportDraftAdapter
 import com.questionbank.app.domain.cqimport.ImportSeverity
 import com.questionbank.app.domain.cqimport.NewBoard
 import com.questionbank.app.domain.cqimport.PreviewCounts
@@ -71,6 +72,7 @@ internal fun importSummaryLine(c: PreviewCounts): String = buildString {
     if (c.blocked > 0) append(" · ${c.blocked.toBengali()}টিতে ভুল")
     if (c.warned > 0) append(" · ${c.warned.toBengali()}টিতে সতর্কতা")
     if (c.fileWarnings > 0) append(" · ফাইলে ${c.fileWarnings.toBengali()}টি সতর্কতা")
+    if (c.conceptDropped > 0) append(" · ${c.conceptDropped.toBengali()}টির কনসেপ্ট বাদ যাবে")
 }
 
 /**
@@ -368,6 +370,11 @@ private fun PreviewItemBlock(
                 boards = state.boards,
                 imagePipeline = imagePipeline,
                 imageScope = imageScope,
+            )
+        }
+        ImportConceptRow(item.concept, item.canAdd) { file ->
+            MediaFullWidthImage(
+                imagePipeline, CqImportDraftAdapter.pendingImageId(file), imageScope, description = "কনসেপ্টের ছবি",
             )
         }
         item.errors.forEach { IssueLine(true, it) }

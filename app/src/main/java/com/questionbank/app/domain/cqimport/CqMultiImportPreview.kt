@@ -93,6 +93,7 @@ object CqMultiImportPreview {
         blocked = sections.sumOf { it.counts.blocked },
         warned = sections.sumOf { it.counts.warned },
         fileWarnings = sections.sumOf { it.counts.fileWarnings },
+        conceptDropped = sections.sumOf { it.counts.conceptDropped },
     )
 
     /** How many questions "যুক্ত করুন" would try now. */

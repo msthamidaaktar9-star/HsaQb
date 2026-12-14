@@ -1,3 +1,11 @@
+## v0.2.162 (versionCode 167) - concept in folder import, step ফ৩: preview (plan v8)
+
+- Owner reported 0.2.161: CI and instrumented both successful.
+- Every preview question (Type, Chapter, Multi) has a concept line: closed it lists the headings, a tap opens text and folder pictures; "কনসেপ্ট নেই" / "কনসেপ্ট ছাড়া যোগ হবে" otherwise. The summary counts dropped concepts.
+- Several blocks without a stimulus: the concept is dropped with a warning (no single card for it).
+- "যুক্ত করুন" never depends on the concept. NOT SAVED yet (ফ৪); the line says so.
+- Tests: new JVM `CqImportConceptPreviewTest` (4), instrumented `ImportConceptRowTest` (3). CI NOT RUN (no Gradle or Kotlin compiler here).
+
 ## v0.2.161 (versionCode 166) - concept in folder import, step ফ২: parser, model, picture check (plan v7)
 
 - The JSON question may now carry `"concept"`: a list of `{"heading"}`, `{"text"}` or `{"image"}` parts. New `domain/cqimport/ConceptImportParser.kt`; `ImportQuestion.concept` (default null).
