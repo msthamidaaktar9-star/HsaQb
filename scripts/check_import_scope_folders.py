@@ -60,6 +60,20 @@ for name, t in (('CqImportFolder.kt', folder), ('CqMultiImportFolder.kt', multi)
     for bad in ('.delete(', '.deleteRecursively(', '.renameTo(', '.copyTo(', '.moveTo('):
         req(bad not in t, f'{name}: must not use {bad}')
 
+# 5) plan ফ১-খ: the notice about old files in the import root only looks, and both import screens show it
+legacy = read('domain/cqimport/LegacyImportNotice.kt')
+for bad in ('.delete(', '.deleteRecursively(', '.renameTo(', '.copyTo(', '.moveTo(', '.writeText(', '.writeBytes(', '.mkdir'):
+    req(bad not in legacy, f'LegacyImportNotice.kt: must only look, found {bad}')
+req('"Type CQ"' not in legacy and '"Chapter CQ"' not in legacy, 'LegacyImportNotice.kt: folder names belong to CqScopeSpec only')
+req('importFolderName' in legacy and 'ROOT_FOLDER_NAME' in legacy, 'LegacyImportNotice must take the folder names from CqScopeSpec and MultiImportNames')
+req('LegacyImportNotice.messageFor' in vm and 'val legacyNotice' in vm, 'CqImportViewModel must expose legacyNotice from LegacyImportNotice')
+req('LegacyImportNotice.messageFor' in mvm and 'val legacyNotice' in mvm, 'CqMultiImportViewModel must expose legacyNotice from LegacyImportNotice')
+req('folder.parentFile' in vm and 'base.parentFile' in mvm, 'the notice must scan the PARENT of the scope folder')
+screen = read('ui/question/CqImportPreviewScreen.kt')
+mscreen = read('ui/question/CqMultiImportScreen.kt')
+req('LegacyImportNoticeBar' in screen and 'viewModel.legacyNotice' in screen, 'CqImportPreviewScreen must show the legacy notice')
+req('LegacyImportNoticeBar' in mscreen and 'viewModel.legacyNotice' in mscreen, 'CqMultiImportScreen must show the legacy notice')
+
 if fails:
     print('FAILED: check_import_scope_folders')
     for f in fails: print(' -', f)

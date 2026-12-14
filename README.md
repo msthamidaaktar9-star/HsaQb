@@ -1,4 +1,8 @@
-## Latest source delivery - 0.2.158 (folder import, step ফ১-ক: separate "Type CQ" and "Chapter CQ" folders)
+## Latest source delivery - 0.2.159 (folder import, step ফ১-খ: message about old files in "00. Create QA")
+
+If an old version of the app left `.json` files, pictures or the old "Multi Create" folder directly in `00. Create QA`, the import windows (Type CQ, Chapter CQ and Multi Create) now show a slim message asking you to move them into `Type CQ` or `Chapter CQ`. The app only looks: it moves and deletes nothing, and the message goes away after you move the files and refresh. Plan: `Concept_Folder_Import_Plan_v5.txt` (the concept part of the import starts at step ফ২). Not compiled or run here (no Gradle or Kotlin compiler); the five static gates pass.
+
+## Earlier delivery - 0.2.158
 
 "ফোল্ডার থেকে প্রশ্ন তৈরি" now reads `00. Create QA/Type CQ` (single import) and `00. Create QA/Chapter CQ` (Chapter import); "Multi Create" is inside `Type CQ`. Files still sitting directly in `00. Create QA` are no longer read: move them by hand (the app moves and deletes nothing; a message about this comes in part ফ১-খ). Plan: `Concept_Folder_Import_Plan_v4.txt` (the concept part of the import starts at step ফ২). Not compiled or run here (no Gradle or Kotlin compiler); the five static gates pass.
 

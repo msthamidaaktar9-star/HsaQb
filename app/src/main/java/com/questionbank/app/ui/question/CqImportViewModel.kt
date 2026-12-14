@@ -9,6 +9,7 @@ import com.questionbank.app.domain.cqimport.CqImportBoards
 import com.questionbank.app.domain.cqimport.NewBoard
 import com.questionbank.app.domain.cqimport.CqImportDuplicates
 import com.questionbank.app.domain.cqimport.CqImportFolder
+import com.questionbank.app.domain.cqimport.LegacyImportNotice
 import com.questionbank.app.domain.cqimport.CqImportSaver
 import com.questionbank.app.domain.cqimport.DuplicateKind
 import com.questionbank.app.domain.cqimport.ImportSaveReport
@@ -104,6 +105,14 @@ class CqImportViewModel(
     }
 
     private val read = MutableStateFlow<Read>(Read.Idle)
+
+    /**
+     * Plan ফ১-খ: old JSON files, pictures or the old "Multi Create" folder lying directly in the parent of the scope folders (null = none).
+     * Only looked at, never moved or deleted; read again with every folder read, so it goes away once the person moved the files.
+     */
+    private val legacyNote = MutableStateFlow<String?>(null)
+    val legacyNotice: StateFlow<String?> = legacyNote
+
     private var chosenJson: String? = null
     private var job: Job? = null
 
@@ -315,6 +324,7 @@ class CqImportViewModel(
         if (read.value is Read.Idle) read.value = Read.Loading
         job = viewModelScope.launch {
             val result = withContext(io) { CqImportFolder.load(folder, isReadable, jsonName, createIfMissing = true) }
+            legacyNote.value = withContext(io) { folder.parentFile?.let { LegacyImportNotice.messageFor(it) } }
             read.value = when (result) {
                 is FolderLoadResult.Problem -> Read.Problem(result.message)
                 is FolderLoadResult.ChooseJson -> Read.Choose(result.jsonNames)

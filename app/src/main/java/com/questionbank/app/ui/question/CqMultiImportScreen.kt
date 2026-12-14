@@ -77,6 +77,7 @@ fun CqMultiImportScreen(
     val context = LocalContext.current
     val state by viewModel.state.collectAsState()
     val folderMessage by viewModel.folderMessage.collectAsState()
+    val legacyNotice by viewModel.legacyNotice.collectAsState()
 
     // Coming back from the Settings screen (or the file manager) reads the folders once if nothing is shown yet; a page that is shown stays until "রিফ্রেশ".
     var resumeTick by remember { mutableIntStateOf(0) }
@@ -98,6 +99,7 @@ fun CqMultiImportScreen(
         Column(Modifier.fillMaxSize().padding(innerPadding)) {
             if (hasAccess) {
                 FolderBar(folderMessage, busy = saving, onCreate = viewModel::createFolders, onRefresh = viewModel::refresh)
+                legacyNotice?.let { LegacyImportNoticeBar(it) }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {

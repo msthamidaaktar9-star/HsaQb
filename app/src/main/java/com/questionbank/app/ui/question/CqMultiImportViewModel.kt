@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.questionbank.app.domain.cqimport.BoardDecision
 import com.questionbank.app.domain.cqimport.CqImportFolder
 import com.questionbank.app.domain.cqimport.CqMultiImportFolder
+import com.questionbank.app.domain.cqimport.LegacyImportNotice
 import com.questionbank.app.domain.cqimport.CqMultiImportPreview
 import com.questionbank.app.domain.cqimport.CqMultiImportSaver
 import com.questionbank.app.domain.cqimport.MultiChapter
@@ -123,6 +124,10 @@ class CqMultiImportViewModel(
     /** The last answer of "ফোল্ডার তৈরি করুন" (or null); the window shows it in every state. */
     private val folderNote = MutableStateFlow<String?>(null)
     val folderMessage: StateFlow<String?> = folderNote
+
+    /** Plan ফ১-খ: old files or the old "Multi Create" folder lying in the parent of the scope folders (null = none). Only looked at, never moved or deleted. */
+    private val legacyNote = MutableStateFlow<String?>(null)
+    val legacyNotice: StateFlow<String?> = legacyNote
 
     private data class PersonChoices(val choices: MultiChoices, val saveUi: SaveUi)
 
@@ -301,6 +306,7 @@ class CqMultiImportViewModel(
                 return@launch
             }
             val result = withContext(io) { CqMultiImportFolder.load(chapter, base, isReadable) }
+            legacyNote.value = withContext(io) { base.parentFile?.let { LegacyImportNotice.messageFor(it) } }
             read.value = when (result) {
                 is MultiLoadResult.Problem -> Read.Problem(result.message)
                 is MultiLoadResult.Done -> {

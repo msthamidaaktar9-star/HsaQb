@@ -94,6 +94,7 @@ fun CqImportPreviewScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsState()
+    val legacyNotice by viewModel.legacyNotice.collectAsState()
 
     // Coming back from the Settings screen (or the file manager) reads the folder again.
     var resumeTick by remember { mutableIntStateOf(0) }
@@ -130,7 +131,9 @@ fun CqImportPreviewScreen(
         },
         bottomBar = { if (hasAccess && pageState is ImportPageState.Ready) AddBar(pageState, onAdd = viewModel::addAll) },
     ) { innerPadding ->
-        Box(Modifier.fillMaxSize().padding(innerPadding)) {
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            legacyNotice?.takeIf { hasAccess }?.let { LegacyImportNoticeBar(it) }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 !hasAccess -> PermissionNeeded { ImportStorageAccess.openSettings(context) }
                 else -> when (val s = state) {
@@ -151,6 +154,7 @@ fun CqImportPreviewScreen(
                         destinationName = destinationName,
                     )
                 }
+            }
             }
         }
     }
