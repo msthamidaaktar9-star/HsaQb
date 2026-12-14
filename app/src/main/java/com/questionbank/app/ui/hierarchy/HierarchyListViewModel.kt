@@ -42,6 +42,8 @@ class HierarchyListViewModel(
     private val countContents: (suspend (List<String>) -> DeleteCounts)? = null,
     private val deleteContents: (suspend (List<String>) -> CascadeDeleteResult)? = null,
     private val previewImportWarnings: (List<JsonSubject>) -> List<String> = { emptyList() },
+    /** Chapter CQ has no topic level: its delete texts must not print "০ টি টপিক". */
+    val hasTopics: Boolean = true,
 ) : ViewModel() {
 
     val canDeleteContents: Boolean get() = countContents != null && deleteContents != null
@@ -183,7 +185,7 @@ class HierarchyListViewModel(
             }
             when (result) {
                 is CascadeDeleteResult.Done -> {
-                    _message.value = deleteDoneText(result.counts)
+                    _message.value = deleteDoneText(result.counts, hasTopics)
                     onFinished(true)
                 }
                 CascadeDeleteResult.NotFound -> {

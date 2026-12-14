@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -111,7 +112,7 @@ import kotlinx.coroutines.launch
  * button, and a segmented Minimum / Full Editor switch. No icon library is used; the few icons are drawn on a Canvas.
  * ------------------------------------------------------------------------------------------------------------------- */
 
-enum class EdIcon { EYE, IMAGE_ADD, PLUS, PLUS_BOX, TRASH, CHECK, CLOSE, CHEVRON, LAYERS, REFRESH, SORT, EDIT, DOWNLOAD, MAXIMIZE }
+enum class EdIcon { EYE, IMAGE_ADD, PLUS, PLUS_BOX, TRASH, CHECK, CLOSE, CHEVRON, LAYERS, REFRESH, SORT, EDIT, DOWNLOAD, MAXIMIZE, HEADING, JSON }
 
 @Composable
 fun EdIconGlyph(icon: EdIcon, tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
@@ -253,6 +254,27 @@ fun EdIconGlyph(icon: EdIcon, tint: Color, modifier: Modifier = Modifier.size(22
                 drawLine(tint, Offset(w * 0.75f, h * 0.47f), Offset(w * 0.5f, h * 0.72f), strokeWidth = stroke.width, cap = StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.18f, h * 0.86f), Offset(w * 0.82f, h * 0.86f), strokeWidth = stroke.width, cap = StrokeCap.Round)
             }
+            EdIcon.HEADING -> {
+                // A plain "H": two uprights and a crossbar (the concept editor's heading button, step C3-খ).
+                drawLine(tint, Offset(w * 0.26f, h * 0.18f), Offset(w * 0.26f, h * 0.82f), strokeWidth = stroke.width * 1.15f, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.74f, h * 0.18f), Offset(w * 0.74f, h * 0.82f), strokeWidth = stroke.width * 1.15f, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.26f, h * 0.5f), Offset(w * 0.74f, h * 0.5f), strokeWidth = stroke.width * 1.15f, cap = StrokeCap.Round)
+            }
+            EdIcon.JSON -> {
+                // "{ }": two curly braces, each with a pointed middle (the concept window's JSON-paste button).
+                val left = Path().apply {
+                    moveTo(w * 0.40f, h * 0.14f)
+                    cubicTo(w * 0.24f, h * 0.14f, w * 0.30f, h * 0.44f, w * 0.14f, h * 0.50f)
+                    cubicTo(w * 0.30f, h * 0.56f, w * 0.24f, h * 0.86f, w * 0.40f, h * 0.86f)
+                }
+                val right = Path().apply {
+                    moveTo(w * 0.60f, h * 0.14f)
+                    cubicTo(w * 0.76f, h * 0.14f, w * 0.70f, h * 0.44f, w * 0.86f, h * 0.50f)
+                    cubicTo(w * 0.70f, h * 0.56f, w * 0.76f, h * 0.86f, w * 0.60f, h * 0.86f)
+                }
+                drawPath(left, tint, style = stroke)
+                drawPath(right, tint, style = stroke)
+            }
             EdIcon.MAXIMIZE -> {
                 drawLine(tint, Offset(w * 0.14f, h * 0.36f), Offset(w * 0.14f, h * 0.14f), strokeWidth = stroke.width, cap = StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.14f, h * 0.14f), Offset(w * 0.36f, h * 0.14f), strokeWidth = stroke.width, cap = StrokeCap.Round)
@@ -295,8 +317,24 @@ fun EdIconButton(
     dashed: Boolean = false,
     tintOverride: Color? = null,
     selected: Boolean = false,
+    /** On the blue ribbon: white glyph, and a white round plate when [selected]. */
+    ribbon: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
+    if (ribbon) {
+        val plate = if (selected) Color.White.copy(alpha = 0.28f) else Color.Transparent
+        Box(
+            modifier = modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(plate, CircleShape)
+                .clickable(enabled = enabled, onClick = onClick)
+                .alpha(if (enabled) 1f else 0.45f)
+                .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) { EdIconGlyph(icon, Color.White, Modifier.size(22.dp)) }
+        return
+    }
     val shape = RoundedCornerShape(6.dp)
     val base = tintOverride ?: cs.primary
     val tint = if (!enabled) cs.onSurface.copy(alpha = 0.3f) else if (selected) cs.onPrimary else base
@@ -437,6 +475,10 @@ fun EditorTopBar(
     /** Import-only editor ("ফোল্ডার থেকে প্রশ্ন"): the title text is left out and the AI notes of this question sit behind a red "i" button. */
     importMode: Boolean = false,
     aiNotes: List<String> = emptyList(),
+    /** False for editors without an undo history (the concept editor): the two arrows are left out. */
+    showHistory: Boolean = true,
+    /** Extra round buttons between the history arrows and the save button (the concept editor's whole-concept eye). */
+    extraActions: @Composable RowScope.() -> Unit = {},
 ) {
     val container = if (LocalDarkTheme.current) HeaderDark else HeaderLight
     val primary = MaterialTheme.colorScheme.primary
@@ -479,24 +521,27 @@ fun EditorTopBar(
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = canUndo, onClick = onUndo)
-                    .alpha(if (canUndo) 1f else 0.4f)
-                    .semantics { contentDescription = "পূর্বাবস্থা" },
-                contentAlignment = Alignment.Center,
-            ) { Text("↶", color = Color.White, fontSize = 20.sp) }
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = canRedo, onClick = onRedo)
-                    .alpha(if (canRedo) 1f else 0.4f)
-                    .semantics { contentDescription = "আবার করুন" },
-                contentAlignment = Alignment.Center,
-            ) { Text("↷", color = Color.White, fontSize = 20.sp) }
+            if (showHistory) {
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = canUndo, onClick = onUndo)
+                        .alpha(if (canUndo) 1f else 0.4f)
+                        .semantics { contentDescription = "পূর্বাবস্থা" },
+                    contentAlignment = Alignment.Center,
+                ) { Text("↶", color = Color.White, fontSize = 20.sp) }
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = canRedo, onClick = onRedo)
+                        .alpha(if (canRedo) 1f else 0.4f)
+                        .semantics { contentDescription = "আবার করুন" },
+                    contentAlignment = Alignment.Center,
+                ) { Text("↷", color = Color.White, fontSize = 20.sp) }
+            }
+            extraActions()
             Box(
                 Modifier
                     .padding(start = 4.dp)
@@ -1257,10 +1302,16 @@ fun EdThumbnail(
                     if (!exporting) {
                         exporting = true
                         actionScope.launch {
-                            runCatching { pipeline.exportImage(imageId, imageScope) }
-                                .onSuccess { Toast.makeText(context, "Pictures/QuestionBank ফোল্ডারে ছবি সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show() }
-                                .onFailure { Toast.makeText(context, it.message ?: "ছবি এক্সপোর্ট করা যায়নি", Toast.LENGTH_LONG).show() }
-                            exporting = false
+                            try {
+                                pipeline.exportImage(imageId, imageScope)
+                                Toast.makeText(context, "Pictures/QuestionBank ফোল্ডারে ছবি সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                Toast.makeText(context, error.message ?: "ছবি এক্সপোর্ট করা যায়নি", Toast.LENGTH_LONG).show()
+                            } finally {
+                                exporting = false
+                            }
                         }
                     }
                 },
@@ -1386,7 +1437,7 @@ fun EdStimulusImages(
 
 
 /** Category option shared by Type CQ and Chapter CQ editors. */
-data class EdCategoryOption(val id: String, val name: String, val archived: Boolean = false)
+data class EdCategoryOption(val id: String, val name: String, val archived: Boolean = false, val color: String = "")
 
 /** Compact multi-select category dropdown with an inline add-category dialog. */
 @Composable
@@ -1395,7 +1446,7 @@ fun EdCategoryDropdown(
     selectedIds: List<String>,
     enabled: Boolean,
     onToggle: (String, Boolean) -> Unit,
-    onAddCategory: suspend (String) -> Boolean,
+    onAddCategory: suspend (String, String) -> Boolean,
     modifier: Modifier = Modifier,
     label: String = "ক্যাটাগরি",
     onManageCategories: (() -> Unit)? = null,
@@ -1405,6 +1456,7 @@ fun EdCategoryDropdown(
     var expanded by remember { mutableStateOf(false) }
     var addDialog by remember { mutableStateOf(false) }
     var newName by rememberSaveable { mutableStateOf("") }
+    var newColor by rememberSaveable { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var addError by remember { mutableStateOf("") }
     val selectedNames = categories.filter { it.id in selectedIds }.joinToString(", ") { it.name }
@@ -1441,6 +1493,7 @@ fun EdCategoryDropdown(
                                 enabled = enabled && (!category.archived || category.id in selectedIds),
                                 onCheckedChange = null,
                             )
+                            com.questionbank.app.ui.components.CategoryColorDot(category.color, Modifier.padding(end = 6.dp))
                             Text(if (category.archived) "${category.name} (আর্কাইভড)" else category.name)
                         }
                     },
@@ -1451,7 +1504,7 @@ fun EdCategoryDropdown(
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text("＋ নতুন ক্যাটাগরি যোগ করুন", color = cs.primary, fontWeight = FontWeight.SemiBold) },
-                onClick = { expanded = false; newName = ""; addError = ""; addDialog = true },
+                onClick = { expanded = false; newName = ""; newColor = ""; addError = ""; addDialog = true },
                 enabled = enabled && !adding,
             )
             if (onManageCategories != null) {
@@ -1476,6 +1529,7 @@ fun EdCategoryDropdown(
                         label = { Text("ক্যাটাগরির নাম") },
                         enabled = !adding,
                     )
+                    com.questionbank.app.ui.components.CategoryColorPicker(newColor, { newColor = it }, enabled = !adding)
                     if (addError.isNotBlank()) Text(addError, color = cs.error, fontSize = 12.sp)
                 }
             },
@@ -1485,7 +1539,13 @@ fun EdCategoryDropdown(
                     onClick = {
                         adding = true
                         scope.launch {
-                            val ok = runCatching { onAddCategory(newName.trim()) }.getOrDefault(false)
+                            val ok = try {
+                                onAddCategory(newName.trim(), newColor)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                false
+                            }
                             adding = false
                             if (ok) addDialog = false else addError = "ক্যাটাগরি যোগ করা যায়নি। নামটি আগে থেকেই আছে কি না দেখুন।"
                         }

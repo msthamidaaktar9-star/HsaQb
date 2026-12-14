@@ -1,6 +1,5 @@
 package com.questionbank.app.data.repository
 
-import com.questionbank.app.perf.QbPerf
 import com.questionbank.app.data.local.dao.ChapterCqDataDao
 import com.questionbank.app.data.local.entity.*
 import com.questionbank.app.domain.repository.ChapterCqRepository
@@ -15,7 +14,6 @@ import com.questionbank.app.domain.hierarchy.CascadeDeleteResult
 import com.questionbank.app.domain.hierarchy.HierarchyImportResult
 import com.questionbank.app.domain.hierarchy.JsonSubject
 import com.questionbank.app.domain.hierarchy.JsonChapter
-import com.questionbank.app.domain.hierarchy.HierarchyPlan
 import com.questionbank.app.data.local.dao.DeleteOutcome
 import com.questionbank.app.data.local.dao.HierarchyRowDb
 import kotlinx.coroutines.CancellationException
@@ -26,17 +24,14 @@ class ChapterCqRepositoryImpl(
     private val dao: ChapterCqDataDao,
     private val beforeWrite: suspend () -> Unit = {},
     private val withCascadeMediaJournal: suspend (suspend () -> List<String>, suspend () -> com.questionbank.app.data.local.dao.ChapterCqCascadeDeleted) -> Pair<com.questionbank.app.data.local.dao.ChapterCqCascadeDeleted, Int> = { _, commit -> commit() to 0 },
-    private val afterContentsDeleted: suspend () -> Unit = {},
+    private val afterContentsDeleted: suspend (List<String>) -> Unit = {},
 ) : ChapterCqRepository {
     override fun observeSubjects(): Flow<List<ChapterCqSubjectsEntity>> = dao.observeSubjects()
     override fun observeSubjectRows(): Flow<List<HierarchyRow>> = dao.observeSubjectRows().map { it.toHierarchyRows() }
     override fun observeChapters(subjectId: String): Flow<List<ChapterCqChaptersEntity>> = dao.observeChapters(subjectId)
     override suspend fun subjectIdForChapter(chapterId: String): String? = dao.subjectIdForChapter(chapterId)
     override fun observeChapterRows(subjectId: String): Flow<List<HierarchyRow>> = dao.observeChapterRows(subjectId).map { it.toHierarchyRows() }
-    override fun observeStimuli(chapterId: String): Flow<List<ChapterCqStimuliEntity>> = dao.observeStimuli(chapterId)
     override fun observeCategories(): Flow<List<ChapterCqQuestionCategoriesEntity>> = dao.observeCategories()
-    override fun observeQuestions(chapterId: String): Flow<List<ChapterCqQuestionsEntity>> = dao.observeQuestions(chapterId)
-    override fun observeQuestionCards(chapterId: String) = dao.observeQuestionCards(chapterId)
     override suspend fun loadChapterCardMetadata(chapterId: String): ChapterCqCardMetadata {
         // Six bounded chapter-level queries replace per-question / per-stimulus N+1 reads in the workspace.
         val questionBoards = dao.questionBoardsForChapter(chapterId).groupBy { it.questionId }
@@ -49,7 +44,6 @@ class ChapterCqRepositoryImpl(
         val references = dao.stimuliForChapter(chapterId).associate { it.stimulusId to it.referenceText }
         return ChapterCqCardMetadata(questionBoards, solutions, papers, stimulusBoards, stimulusImages, references)
     }
-    override suspend fun loadQuestion(questionId: String): ChapterCqQuestionsEntity? = dao.question(questionId)
     override suspend fun deleteQuestion(questionId: String, chapterId: String): Boolean = try {
         beforeWrite()
         dao.deleteQuestionAndUnusedStimulus(questionId, chapterId)
@@ -76,7 +70,6 @@ class ChapterCqRepositoryImpl(
         val originalStimulus = original.stimulusId?.let { dao.stimulus(it) }
         val newStimulusId = originalStimulus?.let { "ccs_${java.util.UUID.randomUUID()}" }
         val clonedStimulus = originalStimulus?.copy(stimulusId = newStimulusId!!, createdAt = now, updatedAt = now)
-        val imageRows = originalStimulus?.let { dao.stimulusImages(it.stimulusId) }.orEmpty().map { row -> row.copy(stimulusId = newStimulusId!!) }
         val questionCopy = original.copy(questionId = newQuestionId, ftsId = 0L, stimulusId = newStimulusId, createdAt = now, updatedAt = now)
         val parts = dao.solutionParts(questionId).map { it.copy(partId = "ccsp_${java.util.UUID.randomUUID()}", questionId = newQuestionId, createdAt = now) }
         val boards = dao.questionBoards(questionId).map { it.copy(id = "ccqb_${java.util.UUID.randomUUID()}", questionId = newQuestionId) }
@@ -85,7 +78,9 @@ class ChapterCqRepositoryImpl(
             beforeWrite()
             dao.saveQuestionWithStimulusBundle(
                 question = questionCopy, stimulusRow = clonedStimulus, parts = parts, boards = boards, categories = categories,
-                mustUpdateExisting = false, draftKey = "draft:chapter_cq:duplicate:$newQuestionId", stimulusImageRows = imageRows,
+                mustUpdateExisting = false, draftKey = "draft:chapter_cq:duplicate:$newQuestionId",
+                sourceStimulusIdForClone = originalStimulus?.stimulusId,
+                allowArchivedQuestionCategoryIds = categories.map { it.categoryId }.toSet(),
             )
         }
     } catch (cancelled: CancellationException) {
@@ -93,13 +88,6 @@ class ChapterCqRepositoryImpl(
     } catch (_: Exception) {
         false
     }
-    override suspend fun loadStimulus(stimulusId: String): ChapterCqStimuliEntity? = dao.stimulus(stimulusId)
-    override suspend fun loadStimulusImages(stimulusId: String): List<ChapterCqStimulusImagesEntity> = dao.stimulusImages(stimulusId)
-    override suspend fun loadStimulusBoards(stimulusId: String): List<ChapterCqStimulusBoardsEntity> = dao.stimulusBoards(stimulusId)
-    override suspend fun loadSolutionParts(questionId: String): List<ChapterCqSolutionPartsEntity> = dao.solutionParts(questionId)
-    override suspend fun loadQuestionBoards(questionId: String): List<ChapterCqQuestionBoardsEntity> = dao.questionBoards(questionId)
-    override suspend fun loadQuestionCategories(questionId: String): List<ChapterCqQuestionCategoryLinksEntity> = dao.questionCategories(questionId)
-    override suspend fun loadQuestionPaperUsages(questionId: String) = dao.paperUsagesForQuestion(questionId)
     override suspend fun addSubject(name: String): Boolean {
         val value = name.trim(); if (value.isBlank()) return false
         val now = System.currentTimeMillis(); beforeWrite()
@@ -153,7 +141,40 @@ class ChapterCqRepositoryImpl(
     }
 
     override suspend fun deleteSubjectItem(subjectId: String): EditResult = guardedDelete { dao.deleteSubjectIfEmpty(subjectId) }
-    override suspend fun deleteChapterItem(chapterId: String): EditResult = guardedDelete { dao.deleteChapterIfEmpty(chapterId) }
+    override suspend fun deleteChapterItem(chapterId: String): EditResult = try {
+        beforeWrite()
+        var outcome: DeleteOutcome? = null
+        withCascadeMediaJournal(
+            { dao.editorDraftJsonForChapter(chapterId).flatMap(::draftImageIds) + dao.stimulusImagesForChapter(chapterId).map { it.imageId } + dao.conceptImageIdsForChapter(chapterId) },
+            {
+                outcome = dao.deleteChapterIfEmpty(chapterId)
+                val deleted = outcome == DeleteOutcome.Deleted
+                com.questionbank.app.data.local.dao.ChapterCqCascadeDeleted(
+                    counts = DeleteCounts(subjects = 0, chapters = if (deleted) 1 else 0, topics = 0, questions = 0),
+                    imageIds = emptyList(),
+                )
+            },
+        )
+        when (val value = outcome ?: DeleteOutcome.NotFound) {
+            DeleteOutcome.Deleted -> {
+                try {
+                    afterContentsDeleted(listOf(chapterId))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The database deletion is already committed; cleanup is best-effort and
+                    // must not turn a successful delete into a false failure.
+                }
+                EditResult.Done
+            }
+            DeleteOutcome.NotFound -> EditResult.NotFound
+            is DeleteOutcome.NotEmpty -> EditResult.NotEmpty(value.childCount, value.questionCount)
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        EditResult.Failed(error.message ?: error.javaClass.simpleName)
+    }
     override suspend fun reorderSubjectItems(orderedIds: List<String>): EditResult = guardedReorder { dao.reorderSubjects(orderedIds, System.currentTimeMillis()) }
     override suspend fun reorderChapterItems(subjectId: String, orderedIds: List<String>): EditResult = guardedReorder { dao.reorderChapters(subjectId, orderedIds, System.currentTimeMillis()) }
 
@@ -185,7 +206,7 @@ class ChapterCqRepositoryImpl(
             beforeWrite()
             withCascadeMediaJournal(
                 {
-                    ids.chunked(100).flatMap { chunk ->
+                    ids.chunked(com.questionbank.app.data.local.dao.CHAPTER_CQ_SUBJECT_CASCADE_CHUNK_SIZE).flatMap { chunk ->
                         dao.imageIdsInSubjects(chunk) + dao.editorDraftJsonInSubjects(chunk).flatMap(::draftImageIds)
                     }.distinct()
                 },
@@ -197,7 +218,7 @@ class ChapterCqRepositoryImpl(
             return CascadeDeleteResult.Failed(error.message ?: error.javaClass.simpleName)
         }
         if (deleted.counts.subjects == 0) return CascadeDeleteResult.NotFound
-        try { afterContentsDeleted() }
+        try { afterContentsDeleted(deleted.deletedChapterIds) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* selection is pruned again when the list resumes */ }
         return CascadeDeleteResult.Done(deleted.counts, removed)

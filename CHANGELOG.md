@@ -1,4 +1,391 @@
+## v0.2.158 (versionCode 163) - folder import, step ফ১-ক: separate "Type CQ" and "Chapter CQ" folders (plan v4)
+
+- Base: the delivered ZIP `QuestionBank_v0_2_157_Category_Colors.zip` (its code and CHANGELOG still said 0.2.150 / versionCode 155; versionCode 163 is higher than both numbers, so the APK installs over either). Owner's CI and instrumented results for that ZIP were not given.
+- Step ফ১ of the plan is split in two. This ZIP is part ক (the folders and their wiring). Part খ (the "old files are still in 00. Create QA" message) comes next. Nothing in the concept feature is started yet.
+- `CqScopeSpec.importFolderName`: "Type CQ" / "Chapter CQ" (the only place the names are written).
+- `CqImportFolder.folderFor(scope)` = `00. Create QA/<scope folder>`. `DEFAULT_PATH` stays as the parent only. `defaultFolder()` is removed; the `folder` / `base` parameters of `CqImportFolder.load`, `CqMultiImportFolder` (all four functions), `CqImportViewModel` and `CqMultiImportViewModel` have no default any more, so the compiler stops anyone from reading a folder without naming its scope.
+- `AppNavHost`: Type single import = Type CQ folder; Multi Create base = Type CQ folder (so "Multi Create" is now `Type CQ/Multi Create/...`); Chapter import = Chapter CQ folder. The app still only makes empty folders (the existing `createIfMissing`); it moves and deletes nothing.
+- Behaviour change to expect on the phone: files that were directly in `00. Create QA` (and the old `Multi Create` folder) are no longer read. Move them into `Type CQ` (or `Chapter CQ`) by hand. Part খ will show a message about this.
+- Tests: updated `CqImportFolderTest` (path test); new JVM `CqImportScopeFoldersTest` (10: names, paths, one scope never sees the other's file or picture, same file name in both folders, the Multi Create sub-folder is not read as an import folder, Multi Create inside Type CQ, only the asked folder is created, root files untouched and unread). New gate `scripts/check_import_scope_folders.py`, added to the blocking static gates of `android-build.yml`.
+- No schema change (Room stays 4), no backup change.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_158_Import_Folders_F1a.zip`, PLAN_TEXT = `Concept_Folder_Import_Plan_v4.txt` (v3 removed from the root). CI NOT RUN for this ZIP (no Gradle or Kotlin compiler here); the static gates were run and pass.
+
+
+## v0.2.150 (versionCode 155) - concept feature, step C5-খ revised: the Profile concept window shows a whole level at once (plan v27)
+- Owner's request on 0.2.149: (1) the filter options must sit in ONE line, left to right, scrollable; (2) nothing has to be chosen first: with Type CQ selected the window shows every Type CQ concept, and each further choice only narrows the list.
+- The dropdowns (side, subject, chapter, topic for Type CQ, category) are one horizontally scrolling row of fixed-width fields. Subject, chapter and topic have a first item "সব বিষয় / সব অধ্যায় / সব টপিক" that clears that choice (and the ones below). Chapter stays disabled until a subject is chosen, topic until a chapter is chosen.
+- The window no longer waits for a chosen chapter or topic: no subject = the whole side, a subject = that subject, a chapter = that chapter, a topic = that topic. The "choose first" message is gone.
+- New `ConceptRepository.observeLevel(subjectId, chapterId, topicId)`: the rows of every topic (Type CQ) or chapter (Chapter CQ) inside the level, in hierarchy order, each with its own card order, so "প্রশ্ন N" is still the number inside its own topic/chapter. Two new queries per scope (`observeLevelOrder`, `observeLevelRows`, one query each for the whole level, both limited to containers that really have a concept); the level is a nullable-parameter filter, not one query per container. Each row carries `subjectId`, `containerId` and `containerTitle` (new optional fields of `ConceptPageCard`), and a small path line ("বিষয় › অধ্যায় › টপিক") shows above the row only in this window. "প্রশ্ন N" opens the full card with the row's own subject and container.
+- No schema change (Room stays 4), no backup change. The all-concepts page of one topic/chapter is unchanged.
+- Tests: instrumented `ConceptFilterScreenTest` rewritten for the level view (9). Gate rule 16 updated (observeLevel, no required container, one scrolling line, level queries read only their own tables).
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_150_Concept_C5b_Profile_Window_Level.zip`, PLAN_TEXT = `Concept_Feature_Plan_v27.txt`. CI NOT RUN for this ZIP (no Gradle or Kotlin compiler here); the static gates pass.
+
+## v0.2.149 (versionCode 154) - concept feature, step C5-খ: the Profile concept window (plan v26)
+- Previous ZIP (C5-ক, 0.2.148): owner reported CI and instrumented both successful (run numbers and test counts not given).
+- New row "কনসেপ্ট দেখুন" in Profile > "প্রশ্নপত্র ও ডেটা" (above the two concept-category rows) opens a full-screen window (route `profile/concepts`, bottom bar hidden). Dropdowns: side (Chapter CQ / Type CQ), category (all / without category / the active categories of that side), subject, chapter, and for Type CQ the topic. A dropdown with nothing to offer is a plain field that says why ("আগে বিষয় বাছুন", "কোনো টপিক নেই").
+- Below the dropdowns the same rows as the all-concepts page: closed at first, "সব খুলুন / সব বন্ধ করুন" in the ⋮ menu, heading index with scroll, "প্রশ্ন N" opens the full card of its own side (Type: detail of the chosen topic; Chapter: detail of the chosen subject and chapter). `PageList` (and `PageMenu`) in `ConceptPageScreen.kt` became `internal` and take the rows and the open set as parameters, so both screens share one list; the all-concepts page behaves as before.
+- Messages: nothing chosen yet (one text per side), no concept in the chosen container, and a separate text when the chosen category has no concept there. Card numbers stay the numbers of the card list whatever the category hides.
+- `ConceptFilterViewModel` follows the remembered choice (`ConceptFilterMemory`), reads the lists of the current choice, trims what no longer exists with `ConceptFilterRules.reconcile` (it stores the trimmed choice and so reads again until stable), and follows `observePage` of the chosen container with `applyCategory` in memory. One side = one repository + one hierarchy source + one picture scope; changing the side starts from nothing.
+- New: `domain/concept/ConceptFilterSource.kt` (subjects, chapters of a subject, topics of a chapter), `data/repository/ConceptFilterSources.kt` (`TypeCqConceptFilterSource` over `TypeCqHierarchyRepository`; `ChapterCqConceptFilterSource` over `ChapterCqRepository`, no topics), `ui/concept/ConceptFilterViewModel.kt`, `ui/concept/ConceptFilterScreen.kt`. No schema change (Room stays 4), no backup change, no new DAO query.
+- Tests: new instrumented `ConceptFilterScreenTest` (9: start state; chapter rows after choosing subject and chapter; Type side needs a topic and never shows a Chapter concept; category choice hides rows but keeps card numbers; empty-category message; empty container; remembered choice and side change starting again; vanished remembered subject dropped; number opens the card with the current filter). `scripts/check_concept_editor_wiring.py` rule 16 (each side reads only its own repository, source and picture scope; reconcile and applyCategory present; route wiring; bottom bar; Profile row), checked with a planted wrong repository: the gate fails.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_149_Concept_C5b_Profile_Window.zip`, PLAN_TEXT = `Concept_Feature_Plan_v26.txt` (v25 removed from the root). CI NOT RUN for this ZIP (no Gradle or Kotlin compiler here); the static gates pass.
+
+## v0.2.148 (versionCode 153) - concept feature, step C5-ক: rules of the Profile concept filter (plan v25)
+- Previous ZIP (C4-খ, 0.2.147): owner reported "all fine again" (CI and instrumented; run numbers and test counts not given).
+- C5 (the Profile concept window with its filter) is split in two. This ZIP is part ক, rules and memory only: no screen, no Profile row, nothing new to see on the phone. Part খ (the window, the Profile row, the route) follows once this one is green.
+- `ConceptFilter` (side: Chapter CQ or Type CQ, subject, chapter, topic, category choice all / without category / one category) with `containerId` = the topic for Type CQ and the chapter for Chapter CQ, null until chosen. Chapter CQ goes subject, chapter; Type CQ goes subject, chapter, topic.
+- `ConceptFilterRules`: changing the side starts from nothing (hierarchies and concept categories of the two sides are separate); a different subject clears chapter and topic, a different chapter clears the topic, choosing the same value again changes nothing; the category choice survives a move to another container; a Chapter filter ignores a topic. `applyCategory` keeps the order and the card numbers ("প্রশ্ন N" is not renumbered when rows are hidden); "without category" includes concepts whose category was deleted; a concept of an ARCHIVED category is only in "all" (archived categories are not offered, plan §9). `reconcile` trims a remembered choice from the top down (deleted subject, chapter or topic, a level without its parent, a topic on the Chapter side, a deleted or archived category becomes "all"), returns the same instance when nothing changes and is idempotent.
+- `ConceptFilterMemory`: the last choice as a `StateFlow`, atomic `update` (compareAndSet, returns the stored value), `reset`; one instance in `AppContainer` (`conceptFilterMemory`). It lives as long as the app process; nothing is written to the database, a file or a backup.
+- No new DAO query: the rows of a chosen topic or chapter come from the existing `observePage`, and the category filter runs on them in memory. No schema change (Room stays 4), no backup change.
+- Tests: new JVM `ConceptFilterRulesTest` (30). `scripts/check_concept_editor_wiring.py` rule 15 (the two filter files are pure domain code with no Android, data, UI or question-category type; all rule functions exist; side change starts from the default; `containerId` definition; atomic memory update; exactly one `ConceptFilterMemory` in `AppContainer`). All static gates pass here.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_148_Concept_C5a_Profile_Filter_Rules.zip`, PLAN_TEXT = `Concept_Feature_Plan_v25.txt` (v24 removed from the root). CI NOT RUN for this ZIP (no Gradle or Kotlin compiler here).
+
+## v0.2.147 (versionCode 152) - concept feature, step C4-খ: the all-concepts page (plan v24)
+- Previous ZIP (C4-ক, 0.2.146): owner reported "all fine" (CI and instrumented green; run numbers and test counts not given).
+- New page "সব কনসেপ্ট" for a topic (Type CQ) and a chapter (Chapter CQ), one shared `ConceptPageScreen`; only the repository, the picture scope and the route differ. Opened from a new last option "সব কনসেপ্ট দেখুন" in the ⋮ menu of both question lists (`enabledMenuActions` now has "concepts" in both scopes; the new label is added LAST so every older menu index is unchanged).
+- Rows: one per card that has a concept, in card order, every row closed at first. A closed row shows a colour stripe (category colour; grey without a usable category), "প্রশ্ন N", the category name, an arrow and the headings as plain text joined by " • " (no formula is drawn for a closed row). Tapping the row (summary or the category/arrow area) opens or closes it. Tapping "প্রশ্ন N" opens the full card (the existing detail route of the same scope).
+- An open row shows its numbered heading index and then its parts (text with formulas, pictures, headings) with the same part view as the concept window. Tapping a heading scrolls the page to exactly that part of that row.
+- Top option in the page ⋮ menu: "সব খুলুন" / "সব বন্ধ করুন". Empty page text; spinner; "আবার চেষ্টা করুন" on a read failure.
+- Lazy by construction: `ConceptPageList.flatten` turns rows into a flat list (a closed row = 1 header item; an open row = header + one item per part) with stable keys, so only open rows have parts and only visible parts are composed. The page follows `observePage`, so a concept saved elsewhere, a changed category colour or a moved card appears without reading again; rows that vanish are dropped from the open set (`ConceptPageOpen.keepOnly`).
+- Route hides the bottom bar (like the concept window). No schema change (Room stays 4), no backup change.
+- New files: `domain/concept/ConceptPageList.kt`, `ui/concept/ConceptPageViewModel.kt`, `ui/concept/ConceptPageScreen.kt`. `ConceptPartView` became `internal` to be reused.
+- Tests: new JVM `ConceptPageListTest` (8); new instrumented `ConceptPageScreenTest` (9: empty page; closed rows without parts; open/close by tap; top option; number opens the full card without toggling; heading scroll far below; live row after a save; Type page never shows a Chapter concept; Chapter page shows its own rows). `CqScopeSpecTest` and `CardSortAndFilterTest` updated (nine menu options; "concepts" action). `scripts/check_concept_editor_wiring.py` rule 14 (each page route uses only its own scope's repository and pictures, opens its own scope's detail route, hides the bottom bar; list routes pass `onAllConcepts`; menu, view model and screen wiring). The rule was checked against a deliberately wrong repository: the gate goes red.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_147_Concept_C4b_All_Concepts_Page.zip`, PLAN_TEXT = `Concept_Feature_Plan_v24.txt` (v23 removed from the root). CI NOT RUN for this ZIP (no Gradle or Kotlin compiler here); the static gates pass.
+
+## v0.2.146 (versionCode 151) - concept feature, step C4-ক: data of the all-concepts page (plan v23)
+- Previous ZIP (C3-ঘ১ and C3-ঘ২, 0.2.144 / 0.2.145): CI green (owner report; run numbers and test counts not given).
+- C4 (the all-concepts page) is split in two. This ZIP is part ক, data and rules only: no screen, no menu item, nothing new to see on the phone. Part খ (the page, the "সব কনসেপ্ট দেখুন" menu item, routes) follows once this one is green.
+- `ConceptRepository.observePage(containerId)`: every card of a topic (Type CQ) or chapter (Chapter CQ) that has a concept, in card order, with its card number, category name and colour (archived categories keep their colour; a deleted category gives none), headings and parts. Two queries for the whole container (card order, ids only; concepts with category and parts joined), never one per card; re-emits when concepts, categories or the card order change.
+- New DAO queries `observeCardOrder` and `observePageRows` in both `TypeCqConceptDao` and `ChapterCqConceptDao` (own tables only). The card order query repeats the card list's rows and order (the Chapter one with the same stimulus filter), so the number equals the "প্রশ্ন N" of the list in its default order. Both queries were run against canonical schema v1_4 in SQLite here.
+- Pure rules `ConceptPageRules` (card numbers, rows, a concept without a card is dropped, a card without a concept is not listed) and `ConceptPageOpen` (every row starts closed; toggle, open all, close all, drop rows that are gone).
+- No schema change (Room stays 4), no backup change.
+- Tests: new JVM `ConceptPageRulesTest` (7); new instrumented `ConceptPageRepositoryTest` (5, both scopes). `scripts/check_concept_editor_wiring.py` rule 13 (each scope's page queries read only their own tables; repository and both stores have the new members), checked with a planted Type table in the Chapter query. All static gates pass here.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_146_Concept_C4a_All_Concepts_Data.zip`, PLAN_TEXT = `Concept_Feature_Plan_v23.txt` (v22 removed from the root). CI NOT RUN for this ZIP (no Gradle here).
+
+## v0.2.145 (versionCode 150) - concept feature, step C3-ঘ২: concept category management (plan v22)
+- One page per scope (add, edit, order, archive, restore, delete), from Profile and the editor. No schema change. Not compiled here.
+
+## v0.2.144 (versionCode 149) - concept feature, step C3-ঘ১: category picker in the concept editor (plan v21)
+- Choose one category or none; make a new one (name and one of 12 colours). No schema change. Not compiled here.
+
+## v0.2.143 (versionCode 148) - concept feature, step C3-গ-খ২: picture screen of the concept editor (plan v20)
+- Picture buttons pick a file; the picture box reuses the solution editor's thumbnail (Full: replace, export, edit, preview).
+- Editor preview and concept window show the real pictures; busy and error messages; save waits for an import.
+- A stored picture that a save leaves out is now cleaned up (only if nothing else uses it).
+- No schema or backup change. Not compiled here.
+
+## v0.2.142 (versionCode 147) - concept feature, step C3-গ-খ১: picture logic of the concept editor (plan v19)
+- Previous ZIP (C3-গ-ক, 0.2.141): CI and instrumented run both green (owner report; run number and test counts not given).
+- C3-গ-খ (pictures in the editor screen) is split in two. This ZIP is part গ-খ১, logic only: no screen change, the picture buttons stay grey. Part গ-খ২ (picker button, real pictures in the boxes and the preview, replace) follows once this one is green.
+- `ConceptEditorState.replaceImage(key, imageId)`: a picture box keeps its place but becomes a new part when saved; same picture, a non-picture box or an unknown key change nothing.
+- `ConceptEditorViewModel`: new `importing` / `imageError`, `addPicture(uri)` and `replacePicture(key, uri)` (constructor parameters `importImage` and `dropImage`, default none, so old callers are unchanged). One import at a time; none while saving or finished. A failed import shows "ছবি যোগ করা যায়নি: <reason>" and changes nothing; the next change clears it.
+- Session pictures the editor no longer holds (box removed, replaced, discarded, left out by a save, box gone while importing) go to `dropImage` (ImagePipeline.deleteImage); the image reference check from 0.2.141 still refuses any picture a saved concept or a draft uses. Adding a picture to the editor and to the session list is one step under `imageLock`, and the cleanup reads the editor under the same lock, so a fresh picture cannot be deleted by a concurrent cleanup. Cleanup runs after each draft write, after a successful save (kept pictures excepted) and after a discard.
+- `AppNavHost`: each editor route gives its ViewModel `importImage` / `dropImage` of its OWN scope only (Type: `ImageScope.TYPE_CQ`, Chapter: `ImageScope.CHAPTER_CQ`).
+- No schema change (Room stays 4), no backup change.
+- Tests: `ConceptEditorStateTest` +3 (JVM); new instrumented `ConceptEditorPictureTest` (7 tests, both scopes; import and delete are fakes). `scripts/check_concept_editor_wiring.py` rule 10 (importer and dropper present and of the route's own scope; `imageLock` / `dropSessionImages` in the ViewModel), checked with a planted scope mix-up. All static gates pass here.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_142_Concept_C3g_B1_Picture_Logic.zip`, PLAN_TEXT = `Concept_Feature_Plan_v19.txt` (v18 removed from the root). CI NOT RUN for this ZIP (no Gradle here).
+
+## v0.2.141 (versionCode 146) - concept feature, step C3-গ-ক: picture safety of concept drafts (plan v18)
+- Previous ZIP (C3-খ, 0.2.140): CI and instrumented run both green (owner report; run number and test counts not given).
+- C3-গ (pictures in the concept editor) is split in two. This ZIP is part গ-ক, bookkeeping only; no screen changes. Part গ-খ (add / show / replace / remove pictures) follows after this one is green.
+- `ImageReferenceResolver` now also counts the pictures of unsaved concept-editor drafts (keys `draft:<scope>:concept:`, same scope only, unreadable drafts hold nothing), so `ImagePipeline.deleteImage` / `deleteIfUnreferenced` never delete a picture a draft still holds. New `CqScopeSpec.conceptDraftPrefix()` (`conceptDraftKey` builds on it; key shape unchanged).
+- `AppContainer`: both concept draft stores get `releaseDraftImages` (`conceptDraftImageRelease`): a picture that a draft lets go of (replaced, draft discarded, draft of a card that is gone) is passed to `imagePipeline.deleteImage`, which still refuses while anything else uses it.
+- `TypeCqQuestionDao.deleteGroup` and `deleteQuestionGroups` remove the concept draft of the deleted card(s) in the same transaction (`s-<stimulusId>` / `q-<questionId>`; a stimulus card in a bulk delete only when the stimulus is really gone). Chapter CQ and subject deletes already did this.
+- Known limit: a card delete leaves the picture files / rows of its concept draft unused (no data loss), as for solution and stimulus pictures.
+- No schema change (Room stays 4), no backup change.
+- Tests: new instrumented `ConceptDraftImageSafetyTest` (8 tests, both scopes). `scripts/check_concept_editor_wiring.py` rule 9 (resolver counts concept drafts, both stores wired to the right scope, Type DAO deletes remove s- and q- drafts); checked with planted mistakes. All static gates pass here.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_141_Concept_C3g_A_Draft_Picture_Safety.zip`, PLAN_TEXT = `Concept_Feature_Plan_v18.txt` (v17 removed from the root). CI NOT RUN for this ZIP (no Gradle here).
+
+## v0.2.140 (versionCode 145) - fix 3 flaky instrumented tests of the concept editor screen (plan v17)
+- CI run #214 (0.2.139): CI green (848 JVM tests, androidTest compiles). Instrumented: 423 tests, 3 failed, all in `ConceptEditorScreenTest` (`theTopRightHeadingButtonAddsAHeadingBoxToo`, `leavingWithoutChangesGoesBackWithoutAsking`, `aStoredConceptOpensFilledAndEditingKeepsItsPartIds`), each timing out in `show()` waiting for a text box; the other 10 tests of the class passed through the same `show()`.
+- Likely cause (a guess: the log had no reason): the test ViewModel ran on `Dispatchers.Default`, so its Compose state was written from another thread, racing the first draw. The app's ViewModel runs on `viewModelScope` (Main).
+- Test-only fix: `ConceptEditorScreenTest` gives the ViewModel a `Dispatchers.Main.immediate` scope (like the app) and, on a timeout, reports `load state` and `saveError`. Main code unchanged.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_140_Concept_C3b_Editor_Screen_Test_Fix.zip`, PLAN_TEXT = `Concept_Feature_Plan_v17.txt`. CI NOT RUN for this ZIP.
+
+## v0.2.139 (versionCode 144) - fix the CI failure of 0.2.138 (plan v16)
+- CI run #213 and the instrumented run of 0.2.138 both failed on ONE compile error: `ConceptEditorScreenTest.kt:9` imported `androidx.compose.ui.test.onAllNodes`, which does not exist (it is a method of the compose rule). The import line is removed; the uses are all `composeRule.onAllNodes(...)`. JVM tests of that run: 848 tests, 0 failed; debug APK and release assemble succeeded.
+- `scripts/check_concept_editor_wiring.py` now also fails on `import androidx.compose.ui.test.onAllNodes` / `onNode` in androidTest (checked with a planted import).
+- Main code unchanged. `AppSourceInfo`: ZIP `QuestionBank_v0_2_139_Concept_C3b_Editor_Screen_Fix.zip`, PLAN_TEXT = `Concept_Feature_Plan_v16.txt`. CI NOT RUN for this ZIP.
+
+## v0.2.138 (versionCode 143) - concept feature, step C3-খ reviewed; CI gate and test counts (plan v15)
+- The v0.2.137 ZIP (C3-খ) was compared file by file with v0.2.136 and its new code was read line by line against plan v14 (§1.4, C3-খ). No compile or logic error was found, so the app's Kotlin code is unchanged.
+- New static gate `scripts/check_concept_editor_wiring.py`, run in the "Static source gates" step of both workflows: the Type CQ editor route may only get Type CQ repositories (and the Chapter route only Chapter ones), both editor routes hide the bottom bar, both concept windows open the editor and read again after a save, and the editor screen asks before leaving with unsaved changes, writes the draft on `ON_STOP` and never pops by itself. Checked with a planted scope mix-up: the gate fails on it.
+- New `scripts/summarize_test_results.py` and a non-blocking step in both workflows: prints how many JVM / instrumented tests ran, failed or were skipped and appends it to `build-report/test-summary.txt` (uploaded with the report), so a green run can be recorded with real numbers.
+- `android-build.yml`: `timeout-minutes: 60` on the job. Everything else in both workflows is unchanged.
+- Open design question (plan §0ঝ): the top and bottom heading buttons both add the heading at the end; owner to say whether the top one should add at the start.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_138_Concept_C3b_Editor_Screen_Reviewed.zip`, PLAN_TEXT = `Concept_Feature_Plan_v15.txt` (v14 removed from the root). CI NOT RUN for this ZIP (no Gradle here); the three older static gates and the new one pass here.
+
+## v0.2.137 (versionCode 142) - concept feature, step C3-খ: the concept editor screen (plan v14)
+- Previous ZIP (C3-ক): CI and instrumented run both green (owner report; run number and test counts not given).
+- New `ConceptEditorScreen` (ui/concept), reached from the concept window's "যোগ করুন" / "এডিট" (both now enabled) through new routes `type_cq/topics/{topicId}/questions/concept/{groupKey}/edit` and `chapter_cq/subjects/{subjectId}/chapters/{chapterId}/questions/concept/{groupKey}/edit`; the bottom bar is hidden there. Each route gives the editor only its own scope's `ConceptRepository` and `ConceptDraftRepository` (`container.typeCqConcepts` / `typeCqConceptDrafts`, `chapterCqConcepts` / `chapterCqConceptDrafts`), with `container.appScope` as the draft scope.
+- Screen: top bar (close, "অসংরক্ষিত" badge, round save button; no undo/redo, the concept editor has no history), Minimum / Full Editor tabs (88 dp / 112 dp body boxes, 56 dp heading boxes), Σ formula bar in Full for body text only, the eye (a preview card of exactly what a save would store), heading button (top right, left of the eye and the picture button, and again in the bottom row), add-body-box "+" in the bottom row, a corner "x" per box when there is more than one box (a picture box can always be removed), labels "হেডিং N" / "লেখা N" counted per kind, scroll-to-end when a box is added.
+- Leaving: with unsaved changes the close button and the system back ask "পরিবর্তন সংরক্ষিত হয়নি" (discard = changes and draft thrown away; keep editing); without changes it just goes back. A save in progress is not interrupted. The last typing is written to the draft whenever the screen stops (`ON_STOP`).
+- Notices: "আগের অসংরক্ষিত লেখা ফিরিয়ে আনা হয়েছে।" for a restored draft; a warning that stays while typing when the concept was changed elsewhere after the draft began. Failed saves show the Bengali message of the ViewModel; a missing card shows "কার্ডটি আর নেই…".
+- After a save the editor leaves a saved-state flag on the window (`ConceptNavHelpers.kt`); the window then calls the new `ConceptWindowViewModel.refresh()`, which reads again WITHOUT a spinner (scroll place stays; a failed read keeps the old picture). `load()` (with spinner) is unchanged.
+- Shared editor pieces touched: new `EdIcon.HEADING` (an "H" drawn on the canvas); `EditorTopBar` got `showHistory: Boolean = true` (all old callers unchanged). `EditorMode` of the editor state (domain.editor) is converted to the tabs' `ui.question.EditorMode` by `ConceptEditorUiRules`.
+- Not yet: picture buttons are grey and a picture box (none can be made yet) shows a placeholder that can be removed (C3-গ); the category is shown but cannot be changed or created here (C3-ঘ); no "delete only the concept" button (no plan item; owner to say if wanted).
+- No schema change (Room stays 4), no backup change.
+- Tests: new JVM `ConceptEditorUiRulesTest`; new instrumented `ConceptEditorScreenTest` (type and save, heading buttons, leave with and without changes, discard, eye, Full-mode formula bar, corner cross, grey picture buttons, stored concept opens filled and keeps part ids, restored draft notice, empty-save message, Chapter scope isolation, missing card); `ConceptWindowScreenTest` updated (add / edit now enabled, callbacks, `refresh()`).
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_137_Concept_C3b_Editor_Screen.zip`, PLAN_TEXT = `Concept_Feature_Plan_v14.txt` (v13 removed from the root). CI NOT RUN for this ZIP (no Gradle here).
+
+## v0.2.136 (versionCode 141) - concept feature, step C3-ক: concept editor core, no screen yet (plan v13)
+- Previous ZIP (C2): CI and instrumented run both green (owner report; run number and test counts not given). The phone check of card scrolling was not reported yet.
+- C3 (concept editor) is split in four parts. This is the first: the editor's logic, draft and ViewModel. Nothing new is visible in the app.
+- New pure `ConceptEditorState` (boxes, heading / body / picture, add, edit, remove, category, mode, "unsaved changes" = differs from what is stored; blank boxes never count) and `ConceptEditorDraft` + `ConceptEditorDraftCodec` (versioned JSON, unreadable draft = ignored).
+- New `ConceptDraftRepository` per scope (`ConceptDraftRepositoryImpl`, container.typeCqConceptDrafts / chapterCqConceptDrafts): stored in app_metadata under `draft:<scope>:concept:<groupKey>` (never under `...:editor:...`); a late write for a deleted card is removed again.
+- New `ConceptEditorViewModel`: opens from the stored concept or from a draft; archived category stays shown as chosen but is not offered; a draft category that is gone is dropped; typing is written to the draft after a short pause (an edit typed back to the stored text removes the draft); save through `ConceptRepository.save` (kept boxes keep their part ids), draft removed after a save; discard removes the draft; messages in Bengali for every failed save.
+- `ConceptRepository.cardExists(groupKey)` added (used by the draft store).
+- Not yet (later parts): the screen and hooking the window's "যোগ করুন"/"এডিট" buttons (C3-খ); pictures, incl. counting concept-draft pictures in `ImageReferenceResolver` and clearing concept drafts when a single Type CQ card is deleted (C3-গ); category dropdown, "＋ নতুন ক্যাটাগরি" and the category management page (C3-ঘ).
+- No schema change (Room stays 4), no backup change.
+- Tests: new JVM `ConceptEditorStateTest`; new instrumented `ConceptEditorTest` (draft codec, draft store per scope and card, new concept typed / drafted / saved, reopening from a draft, discard, stored concept edited with kept part ids, empty save message, archived category, missing card), both scopes.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_136_Concept_C3a_Editor_Core.zip`, PLAN_TEXT = `Concept_Feature_Plan_v13.txt` (v12 removed from the root). CI NOT RUN for this ZIP (no Gradle here).
+
+## v0.2.135 (versionCode 140) - concept feature, step C2: card button and concept window (plan v12)
+- Previous ZIP (C1-গ): CI NOT RUN when it was delivered; this step builds on it. If its CI/instrumented run is not green yet, fix that first.
+- Every saved question card now has a "কনসেপ্ট" button in the bottom-right corner (`ConceptButton`): grey without a concept; the category colour with one (black text on yellow and olive, white on the other ten); grey with a small filled dot for a concept without a category. A colour outside the 12-colour palette reads as grey.
+- Tapping it opens the concept window (`ConceptWindowScreen`, full screen, bottom bar hidden): empty state "এই কার্ডে এখনো কনসেপ্ট নেই।", or the concept preview (text and formulas through `RichLatexText`), the category name with its colour dot, and - when the concept has headings - a heading index; tapping a heading scrolls to that place. Picture parts show a placeholder until step C3. "যোগ করুন" / "এডিট" and "JSON পেস্ট করে কনসেপ্ট যোগ — শীঘ্রই" are grey and do nothing yet (editor: C3, JSON: C6).
+- One window for both scopes: new routes `type_cq/topics/{topicId}/questions/concept/{groupKey}` and `chapter_cq/subjects/{subjectId}/chapters/{chapterId}/questions/concept/{groupKey}`; each reads only its own scope's repository (`container.typeCqConcepts` / `container.chapterCqConcepts`).
+- Card list cost: the button colours of all cards of a topic / chapter come from ONE query (`QuestionListViewModel.conceptBadges` <- `ConceptRepository.observeBadges`); a card does no query of its own. A failed read leaves the buttons grey. Import preview screens pass no `onConcept`, so they show no button.
+- No schema change (Room stays 4), no backup change.
+- Tests: new JVM `ConceptViewTest` (heading index, button state, palette colour parsing, text colour); new instrumented `ConceptWindowScreenTest` (empty window, concept + category, heading index scroll, Type concept not visible in the Chapter window of the same card key, button states and tap).
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_135_Concept_C2_Button_Window.zip`, PLAN_TEXT = `Concept_Feature_Plan_v12.txt` (v11 removed from the root). CI NOT RUN for this ZIP (no Gradle here).
+
+## v0.2.134 (versionCode 139) - concept feature, step C1-গ: copy / cut carry the concept, backup-restore test (plan v11)
+- Previous ZIP: CI and instrumented run both green (owner report).
+- Card copy (duplicate, paste, cut) now copies the card's concept in the SAME Room transaction as the card, in both scopes: `TypeCqQuestionDao.insertGroup` and `ChapterCqDataDao.saveChapterGroup` take an optional `NewConceptCopy`. The copy gets a new concept id and new part ids, the same category and the same picture rows (no picture file is duplicated). If the concept write fails, the whole copy is rolled back (no card without its concept).
+- Cut = copy + delete of the old card (unchanged flow); the old concept goes with the old card by ON DELETE CASCADE, the pictures stay because the new concept still uses them.
+- A category archived after the concept was made stays on the copy.
+- No schema change (Room stays 4). Plain `saveGroup` (editor, import) is unchanged: `conceptCopy` defaults to null.
+- Tests: new instrumented `ConceptCopyTest` (both scopes: duplicate of a stimulus card and of a stand-alone question, paste into another topic/chapter, no-concept card, cut, archived category, rollback when the concept write is blocked by a test trigger) and `BackupRestoreConceptTest` (concepts, parts with picture, active and archived categories, badges, integrity and foreign-key check after restore; empty backup restores to empty concept tables).
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_134_Concept_C1c_Copy_Backup.zip`, PLAN_TEXT = `Concept_Feature_Plan_v11.txt`. CI NOT RUN for this ZIP (no Gradle here).
+
+## v0.2.133 (versionCode 138) - concept feature, step C1-খ: repository, picture counting, delete paths (plan v10)
+- Previous ZIP: CI run #207 green (821 JVM, 377 instrumented).
+- New `ConceptRepository` (one instance per scope): load / save / delete a card's concept; category add, rename, recolour, reorder, archive, delete; badges of a topic or chapter in one query. No screen uses it yet.
+- Picture usage count now includes concept parts (`MediaDataDao`), so a picture used by a concept is never removed.
+- Subject delete (both scopes) and Chapter CQ card / empty-chapter delete collect concept pictures and remove concept drafts. Concepts and parts themselves go by ON DELETE CASCADE.
+- No schema change (Room stays 4). Tests: new JVM `ConceptRulesTest`; new instrumented `ConceptRepositoryTest`, `ConceptDeleteCascadeTest`.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_133_Concept_C1b_Repository.zip`, PLAN_TEXT = `Concept_Feature_Plan_v10.txt`. CI NOT RUN (no Gradle here); changed queries were run on SQLite.
+
+## v0.2.132 (versionCode 137) - second CI result, same test fixed properly (plan v8)
+- CI of the previous ZIP: identical to the first run - gates, compile (main, androidTest, release) OK, 820 of 821 JVM tests, instrumented 377 of 377 OK; only `ConceptSchemaTest.checkEmulationTriggersEnforceConceptRulesWithoutInlineChecks` failed again (now at line 147).
+- Cause of the miss: the `PRAGMA foreign_keys = OFF` was placed BEFORE the canonical schema script, whose line 2 is `PRAGMA foreign_keys = ON`, so foreign keys were on again. The pragma now runs after the schema and the canonical objects are loaded. Reproduced with the real `QuestionBank_SQLite_Schema_v1_4.sql` (OFF before: fails; OFF after: passes).
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_132_Concept_C1a_Data_CI_Fix3.zip`, PLAN_TEXT = `Concept_Feature_Plan_v8.txt`. CI NOT RUN for this ZIP.
+
+## v0.2.132 (versionCode 137) - first CI result, one test fixed (plan v7)
+- CI result for the previous ZIP: static gates pass; Kotlin compile OK (main, unit tests, androidTest, release); 820 of 821 JVM tests pass; instrumented run 377 of 377 pass (incl. `RoomMigration3To4Test`, `ConceptDaoTest`, backup tests); `RoomSchemaParityTest` passes with the generated `4.json`.
+- The one failure was a wrong test, not wrong data code: `ConceptSchemaTest.checkEmulationTriggersEnforceConceptRulesWithoutInlineChecks` inserts sample concepts without parent cards while the sqlite-jdbc connection enforces foreign keys by default. The test now runs `PRAGMA foreign_keys = OFF` first (its own comment already assumed it).
+- `app/schemas/.../4.json` (generated by CI, Room version 4, 43 entities) is now committed in this ZIP.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_132_Concept_C1a_Data_CI_Fix2.zip`, PLAN_TEXT = `Concept_Feature_Plan_v7.txt`. CI NOT RUN for this ZIP.
+
+## v0.2.132 (versionCode 137) - CI static-gate fix (plan v6)
+- The first CI run of C1-ক would have stopped before compiling: `scripts/check_chapter_cq_data_integrity.py` (a blocking gate in both workflows) hard-coded Room `version = 3` and only accepted a plan file named `Chapter_CQ_Like_Type_CQ_Plan_v3_N.txt`. It now expects `version = 4` and also accepts `Concept_Feature_Plan_vN.txt`. Workflow files unchanged; all three gates in `scripts/` now exit 0.
+- Stale comments corrected (`CanonicalDatabaseObjects`: v1.4, 43 tables, 58 triggers; `ScaleBenchmarkTest`; `BackupFutureAndCorruptRejectedTest`). No behaviour change, no app version change.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_132_Concept_C1a_Data_CI_Fix.zip`, PLAN_TEXT = `Concept_Feature_Plan_v6.txt` (v5 removed from the root). CI NOT RUN. Reminder: the gate's `version = 4` line must be bumped whenever the Room schema version changes again.
+
+## v0.2.132 (versionCode 137) - concept feature, step C1-ক: data tables (plan v5)
+- First third of plan step C1 (data, categories, copy/cut/delete rules). No screen changes; the app looks and works as v0.2.131.
+- Room schema 3 -> 4: six new tables, three per scope (`type_cq_` and `chapter_cq_`): `*_concept_categories` (name, colour, order, archived; separate from the question categories, no shared row or foreign key), `*_concepts` (one per card: `stimulus_id` or `question_id`, ON DELETE CASCADE; `category_id` ON DELETE SET NULL), `*_concept_parts` (TEXT / HEADING / IMAGE, ordered; image RESTRICT). No seed categories.
+- `MIGRATION_3_4` (CREATE only, old rows untouched) with its DDL in `ConceptSchema.kt`; registered in `QuestionBankDatabase.create`. Canonical SQL `database/QuestionBank_SQLite_Schema_v1_4.sql` and `database/migrations/3_to_4_concepts.sql`.
+- `CheckEmulationTriggers`: 12 new triggers (one-card rule, part kinds, `is_archived`). Total triggers 17 + 58 = 75.
+- New entities (6) and `TypeCqConceptDao` / `ChapterCqConceptDao` (category CRUD, archive, concept by stimulus / question, ordered parts, replace parts). Repository, image counting, delete order, copy/cut and drafts come in C1-খ and C1-গ.
+- Backup/restore kept working with schema 4 (small change pulled forward from C1-গ): version 4 accepted, versions 1-3 migrated through `MIGRATION_1_2`, `2_3`, `3_4`; version 5+ still rejected as "future".
+- Tests: `RoomSchemaParityTest` and `CanonicalSqlContractTest` now use schema 4 / canonical v1_4 (43 tables, 56 CHECK, 75 triggers); new JVM `ConceptSchemaTest`; new instrumented `RoomMigration3To4Test` and `ConceptDaoTest`; `RoomMigration1To2/1To3/2To3`, `BackupLegacyMigration*`, `BackupFutureAndCorruptRejectedTest`, `RoomRuntimeTest` updated for version 4.
+- `schemas/4.json` is NOT in this ZIP: Room writes it during the build (README: never write an identity hash by hand). Commit the CI-generated file afterwards.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_132_Concept_C1a_Data.zip`, PLAN_TEXT = `Concept_Feature_Plan_v5.txt`. CI NOT RUN (no Gradle here); the SQL was run on SQLite (see plan v5 §0).
+
+## v0.2.131 (versionCode 136) - cheaper card composition (plan v3.54)
+- Report: even with formula bitmaps cached, scrolling again (and fast scrolling more) shakes. So the cost is putting the cards on the screen, not drawing formulas.
+- Cause found by reading (not profiled): on a line with a formula every word is its own `Text`, and each time a card came back on screen the text was split again (`tokenizeLatexText`, `buildRenderRuns`, `splitProseForFlow`), with the `Regex` objects rebuilt on every call.
+- New `LatexTextCache` (LruCache): text -> render runs (1500) and line -> word pieces (3000), used by `RichLatexText` and `InlineLatexRun`. The three regexes are built once. `asImageBitmap()` of a formula is remembered. Layout and look unchanged.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_131_Card_Compose_Cost.zip`, PLAN_TEXT = v3_54. CI NOT RUN. If shaking remains: fewer `Text` nodes per line, and `horizontalScroll` only on wide formulas.
+
+## v0.2.130 (versionCode 135) - gentler formula prefetch (plan v3.53)
+- v0.2.129 passed CI and instrumented tests; card jumping is almost gone. Report: scrolling sometimes feels stuck. Likely cause (not profiled): formulas are drawn on the main thread, so a prefetch that starts in the pause between two swipes can block the next scroll.
+- Prefetch now starts only after the list has been still for 400 ms, and pauses before each formula while the list is moving.
+- Look-ahead 10 -> 5 cards; gap between two drawings 16 -> 48 ms; splitting card text into formulas runs on `Dispatchers.Default`.
+- `AppSourceInfo`: ZIP `QuestionBank_v0_2_130_Formula_Prefetch_Gentler.zip`, PLAN_TEXT = v3_53. CI NOT RUN. If the stutter stays, the cause is not the prefetch (look at `QbPerf` `formula_render` times of visible cards).
+
+## v0.2.129 (versionCode 134) - question-card jump fix (plan v3.52)
+- Formula sizes are now kept in the app's private folder (`filesDir/formula_sizes_v1.bin`, sizes only, no pictures). A card's first frame after an app restart already reserves the exact formula height, so the text below no longer moves when the formula is drawn.
+- The size key no longer contains the colour, so switching light/dark keeps every known size.
+- New `FormulaPrefetch.kt`: while the list is still, the formulas of the next 10 cards are drawn in the background into the bitmap cache. A started drawing is never cancelled halfway.
+- `CqCardList` keeps `page` in `remember`, so the prefetch is not restarted on every recomposition.
+- New JVM test `FormulaPrefetchTest`. Room schema unchanged (3). `AppSourceInfo`: ZIP `QuestionBank_v0_2_129_Formula_No_Jump.zip`, PLAN_TEXT = v3_52. CI NOT RUN (no Gradle here); a first-ever formula scrolled to faster than the prefetch can still shift once.
+
+## Plan v3.51 (P6b)
+- Removed 11 unused ChapterCqRepository members and DAO queries paperUsagesForQuestion/chapterBelongsToSubject (no callers). Room schema unchanged. PLAN_TEXT = v3_51. CI NOT RUN.
+
+## Plan v3.50 (P6)
+- Removed legacy Chapter CQ workspace (ChapterCqWorkspaceScreen, ChapterCqQuestionGroupCard, ChapterCqQuestionDetailDialog) and CHAPTER_CQ_LEGACY_QUESTIONS route. Nothing navigated to it. PLAN_TEXT = v3_50. CI NOT RUN.
+
+## Plan v3.49 (P5c T5-2)
+- New instrumented ChapterCqListScreenSmokeTest: shared QuestionListScreen in Chapter scope shows own cards/breadcrumb only. PLAN_TEXT = v3_49. CI NOT RUN.
+
+## Plan v3.48 (P5c rest)
+- G23: Chapter updateGroup now names why a refused edit was refused (missing stimulus/solution image, missing chapter), like Type CQ. Read-only checks after the refusal; nothing written.
+- G24: closed by reading. Chapter has one canonical edit-draft key (legacy edit-draft calls are no-ops), removed in the save transaction.
+- New instrumented ChapterCqUpdateRefusalTest. PLAN_TEXT = v3_48. CI NOT RUN.
+
+## Plan v3.47 (P5c part)
+* Chapter card edit now reports an unknown board by code. Added T9-4 and 1200/5000-card load timing tests. Version unchanged.
+
+## P5b — backup, migration, editor save, cascade and legacy-refresh tests (plan v3.46)
+* No app behaviour change. Only tests, plan and `AppSourceInfo.PLAN_TEXT` (now `Chapter_CQ_Like_Type_CQ_Plan_v3_46.txt`). App version unchanged (0.2.128 / 133, Room schema 3).
+* T7-1 `RoomMigration2To3Test`: real 2 -> 3 migration from schema 2.json, old Type and Chapter rows kept, new `chapter_cq_stimulus_category_links` table + index, FK cascade/RESTRICT, Room validation.
+* T7-2 `BackupFutureAndCorruptRejectedTest`: through the real `BackupService.prepareRestore`: v4, v99, v0, random bytes, text, empty, truncated and page-damaged files are rejected, SHA-256 of the picked file unchanged; a valid v3 backup is still accepted (guard against "everything rejected").
+* T7-3 `BackupLegacyMigrationChapterDataTest`: v1 and v2 backups full of Chapter data (subject, chapter, category, stimulus, questions, links, image, solution part) keep every row and the restore-preview counts after migration; the migrated copy opens in Room, the store reads it, and a card saved after the restore is searchable.
+* T8-2..T8-4 `ChapterCqEditorSaveTest`: draft deleted in the same transaction on a real save/edit, kept on empty / invalid / refused / failed saves (forced in-transaction failure by trigger rolls everything back); updateGroup adds a label, removes a question, keeps ids, refuses deleting all or a foreign question; 16 broken group keys read as "not found" without a crash.
+* T10-1..T10-3 `ChapterCqSubjectCascadeTest`: subject cascade removes exactly its own rows (incl. full-text rows and drafts), keeps the other subject, Type CQ and paper items (source id NULL, snapshot kept), journals pictures; 120 of 125 subjects in one call; a stale id in a 61-subject selection deletes nothing; legacy-path save / edit / add / delete refreshes the new list flow.
+* Sources only. NOT RUN here (no Gradle/SDK/network). Still open in P5: P5c (updateGroup comparison, 1200/5000-card performance), T5-2 and T9-4. P3, P4, P5a, P5b all wait for a CI run.
+
+## P5a — parity list and missing tests (plan v3.45)
+* New plan section 39.9: the Type-vs-Chapter parity list (read from `AppNavHost`, `CqScopeSpec` and the shared screens). One real mismatch found and fixed: `CqScopeSpec.CHAPTER.showQuestionTypeSelector` was a stale `false` (the shared filter sheet already shows the selector for Chapter since P2b); now `true`, `CqScopeSpecTest` changed. Visible behaviour is unchanged.
+* New tests: `ChapterCqSearchTest` T6-1..T6-6 (hashtag, AND + prefix, hashtag-only and mixed, stimulus match, board/year filter + search, same word in two chapters) and NoTerms; `ChapterCqDraftCodecSafetyTest` T8-1 (old/wrong/broken draft JSON decodes to null; draft round trip). Both instrumented (org.json is a stub on the JVM classpath). NOT RUN here (no Gradle).
+* Still open in P5: P5b (T7-1..3, T8-2..4, T10-1..3) and P5c (updateGroup line comparison, 1200/5000-card performance). P3 and P4 still wait for their CI run. App version unchanged. Plan is `Chapter_CQ_Like_Type_CQ_Plan_v3_45.txt`.
+
+## P4 — folder import into a Chapter (plan v3.44)
+* `CqScopeSpec.CHAPTER.enabledMenuActions` gets `folder_import`: Chapter and Type now have the same ⋮ menu set. The Chapter list opens the new routes `CHAPTER_CQ_IMPORT` / `CHAPTER_CQ_IMPORT_EDIT`.
+* Same `CqImportViewModel`, `CqImportPreviewScreen`, `QuestionEditorScreen` as Type. The Chapter route passes every Chapter value: `ChapterCqQuestionRepositoryAdapter`, `chapterId`, `ImageScope.CHAPTER_CQ` (folder pictures), `CqScopeSpec.CHAPTER`, Chapter categories/question types, `addChapterCategory`, wording "অধ্যায়".
+* `CqImportPreviewScreen`: `imageScope` is now required (no default); new `containerLabel`/`containerLocative`/`destinationName`. Chapter shows "গন্তব্য অধ্যায়: <name>". The Type route passes `TYPE_CQ` explicitly and has no destination line.
+* `CqImportSaver` / `CqImportViewModel`: `containerMissingText` (default = Type's text). `DuplicateKind.messageIn(locative)` for the duplicate warning; `message` is unchanged for Type.
+* AI Instruction and Sample JSON checked: no app-level "topic" wording, so unchanged.
+* New tests: `ChapterCqImportSaveTest` T11-1..T11-6 (instrumented), three cases in `CqImportSaverTest`, changed `CqScopeSpecTest` (JVM). NOT RUN here (no Gradle). P3 is also still waiting for its CI run. Plan is `Chapter_CQ_Like_Type_CQ_Plan_v3_44.txt`.
+
+## P3 — copy, cut, paste, duplicate in the Chapter list (plan v3.43)
+* CI run #190 recorded: unit 808/808, instrumented 306/306 → P2b closed in code.
+* `CqScopeSpec.CHAPTER.enabledMenuActions` now has duplicate, copy, cut, paste; behaviour is the shared `QuestionListViewModel.pasteCards` (same as Type). `CqListProfile.cutSourceKept` gives Chapter a correct cut-failure message.
+* New tests T9-1..T9-6 (instrumented) and `cutMessageTailIsCorrectPerScope` (JVM). NOT RUN here (no Gradle).
+
+## P2b — Chapter list uses the shared Type list (plan v3.42)
+* CI run #189 recorded: unit 805/805, instrumented 300/300 → P1 and P2a closed in code (Type phone check still owed by the owner).
+* `AppNavHost`: Chapter questions route now opens `QuestionListScreen`/`QuestionListViewModel` (scope CHAPTER, `ChapterCqQuestionRepositoryAdapter`, `ChapterCqHierarchySource` crumbs). `ChapterCqQuestionListScreen`/`ViewModel` deleted.
+* New `CqListProfile` (TYPE = today's behaviour; CHAPTER = "অধ্যায়" wording + K1 clipboard cleanup on delete, K2 stale clipboard pruning, K3 background search/sort, K4 correct delete-failure text).
+* G9 selected counter = all lists (like Type). G10 Chapter editor/edit hand saved-count/edited messages to the list entry by route. G11 breadcrumb: subject → subject list. S2 "open detail" removed from the Chapter card menu.
+* Visible changes to check on the phone: filter sheet now shows the question-type selector for Chapter; ⋮ menu is Type's (copy/cut/paste/folder greyed until P3/P4).
+* New tests: `CqListProfileTest` (JVM), `QuestionListViewModelChapterScopeTest` (instrumented). NOT RUN here (no Gradle). Plan is `Chapter_CQ_Like_Type_CQ_Plan_v3_44.txt`.
+
+## Plan step P2a (part 2) — list ViewModel takes a breadcrumb flow
+
+* `QuestionListViewModel` no longer takes `TypeCqHierarchyRepository`; it takes `crumbsFlow` and exposes `crumbs`. The screen reads the breadcrumb labels and the current container id from it. Type passes `TypeCqHierarchySource`.
+* New instrumented Type regression test `QuestionListViewModelScopeTest` (breadcrumb, copy-paste, cut-paste, wrong-scope clipboard refused). Not run here. Plan is `Chapter_CQ_Like_Type_CQ_Plan_v3_44.txt`.
+
+## Plan step P2a (part 1) — shared list made scope-aware; Type behaviour unchanged
+
+* `CqScopeSpec.TYPE` gains `duplicate`; `QuestionListScreen` takes `scopeSpec` (default TYPE) and honours `enabledMenuActions` (closed action = null callback). Type keeps every action.
+* `imageScope` is now required on `QuestionCard`, `CqCardList`, `ListBody`, `SearchBody`; the two import preview screens pass `TYPE_CQ` explicitly (G13).
+* `CardClipboard.Entry` lost its two-argument constructor; the list screen and `QuestionListViewModel.pasteCards` use `scopeSpec.scopeId` instead of the literal `"type_cq"` (G14).
+* New `CqLegacyEntityBridge` replaces four hand-written conversions in `AppNavHost` (G16); tests `CqLegacyEntityBridgeTest` (T2-1) and a full-menu assertion for TYPE in `CqScopeSpecTest`.
+* Not done yet in P2a: hierarchy -> crumbs parameter on `QuestionListViewModel`, Type regression tests. P1 and P2a are unverified: Gradle/tests NOT RUN here. Plan is now `Chapter_CQ_Like_Type_CQ_Plan_v3_40.txt`.
+
+## Plan step P1 — rating rounding, question-type names, activity log (Chapter CQ only; version unchanged)
+
+* G5: `ChapterCqGroupMapper` card fallback rating now uses `kotlin.math.round` (ties-to-even), like Type CQ: (2,3)->2, (4,5)->4, (1,2)->2, (3,4,5)->4, (3)->3. `ChapterCqGroupMapperTest` updated; T4-2 cases added.
+* G6 / S6: Chapter `observeQuestionTypes()` reads the shared `type_cq_question_types` catalog (new `SharedDataDao.observeQuestionTypeCatalog`). New pure `ChapterCqQuestionTypeCatalog.merge` keeps only the four fixed types; a missing, inactive or blank-named row falls back to the fixed `CqLabel` name. A failing flow logs DB-FAIL and emits the fixed names. Type CQ is untouched.
+* G12: Chapter store saveGroup / updateGroup / copy+duplicate / deleteGroups write DB-WRITE (before and outcome) and DB-FAIL (exception, `Failed`, or `false`) lines to ActivityLog, ids and counts only.
+* New tests (written, NOT RUN here): `ChapterCqQuestionTypeCatalogTest`, `ChapterCqQuestionRepositoryAdapterTest` (T3-1, T3-2), `ChapterCqRatingParityTest` (T4-1, instrumented), `ChapterCqQuestionStoreTest.questionTypeNamesFollowSharedCatalogWithFallback`.
+* Not changed on purpose: the shared `QuestionCardRules` has its own `roundToInt` (displayed card rating); to be compared in P5.
+* Plan updated to `Chapter_CQ_Like_Type_CQ_Plan_v3_39.txt`; `AppSourceInfo.PLAN_TEXT` names it. The three static gates pass here; Gradle/Kotlin build and tests are NOT RUN (no network). P1 is not closed until CI is green.
+
+## Plan step P0 — CI foundation (tooling only; app code and version unchanged)
+
+* The data-integrity and draft-owner static gates no longer hard-code versionCode/versionName/ZIP/plan names. They read `app/build.gradle.kts` and `AppSourceInfo.kt` and check that they agree and that the named plan file exists. The wrong "must be 132" message is gone.
+* `android-build.yml` and `android-instrumented.yml` now run the three static gates first (blocking).
+* CI run 186: unit tests, debug APK and release assemble PASSED; androidTest compile failed on a missing `assertFalse` import in `BackupLegacyMigrationTest.kt` (fixed; that error also stopped the instrumented run).
+* CI run after the import fix: CI clean; instrumented run executed 293 tests, 291 passed, 2 failed (both in `ChapterCqQuestionStoreTest`). (1) Real bug fixed: copying a card whose board was archived after assignment was rejected, because `saveQuestionBundleBody` re-checked boards without the archived-board allowlist the outer validation already had; it now takes `allowArchivedBoardCodes` (boards must still exist in the catalog) and the group-create path passes it. (2) Test bug fixed: expected category ids were compared unsorted against a sorted actual list.
+* Plan updated to `Chapter_CQ_Like_Type_CQ_Plan_v3_38.txt`: P0 closed (CI run 188 green; instrumented 293/293 passed). `AppSourceInfo.PLAN_TEXT` names it; older plan files removed.
+* Gradle/Kotlin build, JVM and instrumented tests are still NOT RUN here (no network); the green baseline must come from the next GitHub Actions run.
+
+## 0.2.128 — Chapter CQ Part 3A verification fixes (static gates only; NOT RELEASE-READY)
+
+* Group-level draft/image queries are chunked (400/100 ids) and the subject cascade chunk is 50, so large selections (e.g. 1200 cards) stay below the SQLite variable limit.
+* Chapter CQ delete confirmation/result texts no longer show "0 topics".
+* Deleting an empty chapter also removes questionless stimuli (and journals their images) instead of failing on FK RESTRICT.
+* Three regression-test sources added; all NOT RUN. Gradle/Kotlin build, JVM/instrumented tests and phone checks NOT RUN (no network). Room schema remains v3.
+
+ZIP: `QuestionBank_v0_2_128_ChapterCQ_Part3A_Chunking_Fixes.zip`  
+Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_30.txt`  
+versionName: `0.2.128-chapter-cq-part3a-chunking-fixes` · versionCode `133`
+
+## 0.2.127 — Chapter CQ data-integrity audit fixes (static gates only; NOT RELEASE-READY)
+
+* Fixed the Chapter CQ legacy duplicate and shared-stimulus detach paths to copy all stimulus-owned image, board/year and stimulus-category links. Clone read-back checks now compare image ID/position/placement, board ordering and category IDs inside the Room transaction.
+* Preserved already-assigned archived question/stimulus categories during edit, copy and legacy duplicate without permitting a public editor save to add a new archived category. The archive allowlist is private to the Chapter store's copy helper and is derived from persisted source records; it is not part of shared `QuestionGroupInput`.
+* Added six Chapter CQ instrumented regression-test sources covering stimulus clone/detach metadata, archived-category preservation and spoof rejection.
+* Re-ran the draft-owner wiring gate and data-integrity source gate: both PASS. A bundled 103-path inventory and 380-file Kotlin lexical scans are part of the reproducible static checks.
+* Build limitation: the final-source Gradle compile attempt did not start because the wrapper could not resolve `services.gradle.org` to download Gradle 8.14.3. Kotlin compile, JVM tests, Android test compile/run, APK assembly and device checks are NOT RUN. Room schema remains v3.
+
+ZIP: `QuestionBank_v0_2_127_ChapterCQ_Data_Integrity_Audit_Fixes.zip`  
+Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_29.txt`  
+versionName: `0.2.127-chapter-cq-data-integrity-audit-fixes` · versionCode `132`
+
+---
+
+## Chapter CQ — full plan/source audit fix 0.2.125 (source delivery; verification blocked)
+
+The all-section plan/source crosswalk corrected a fail-open Chapter CQ editor draft-owner guard: malformed `edit:` and unknown Chapter CQ owner formats now fail closed. The guard test now exercises that owner resolver. The audit also updated stale historical completion checklists: the Chapter New/Edit/Detail routes, canonical draft wiring and Global Search detail navigation are present in source; they remain unverified at runtime. The Chapter list/ViewModel is still separate, and database paging, atomic multi-card clipboard, full backup archive restore, performance/visual/device checks and legacy route retirement remain open.
+
+Gradle tests did not start because JAVA_HOME is unset and Java is not available on PATH. Build, tests and APK are NOT RUN/NOT BUILT. Not release-ready.
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_125_ChapterCQ_Part2_Draft_Owner_Audit_Fix.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_26.txt` · versionCode 130.
+
+---
+
+## Chapter CQ — draft orphan guard review fix 0.2.124 (source delivery; CI pending)
+
+Review of v0.2.123 found that the new owner-existence guard covered canonical `new:` and `edit:` owners but missed the still-used `legacy:new:` and `legacy:edit:` owner formats in ChapterCqWorkspaceScreen. The guard now checks legacy Chapter and question owners, and confirms a grouped new draft's stimulus still belongs to the Chapter. If the owner has disappeared, the post-write cleanup removes the draft row and releases its draft image references. Type CQ behavior and Room schema v3 are unchanged.
+
+Source review only. Gradle compile, JVM tests, androidTest and APK build are NOT RUN. Not release-ready.
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_124_ChapterCQ_Part2_Draft_Orphan_Fix.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_25.txt` · versionCode 129.
+
+---
+
+## Chapter CQ — third logic re-check 0.2.122 (source delivery; CI re-run pending)
+
+A further pass found that direct single/bulk Chapter card deletion did not prune clipboard entries for the deleted group keys. Added `CardClipboard.removeGroups(scope, containerId, groupKeys)` and wired the exact shared clipboard into `ChapterCqQuestionListViewModel`; entries are removed only after successful store deletion, while other Chapter containers, other card keys, Type CQ entries and clipboard cut state are preserved. Added `CardClipboardTest.removesDeletedGroupsOnlyFromMatchingChapterAndPreservesOtherEntries` (source only; NOT RUN). Corrected the plan's stale note that Type CQ cross-scope clipboard rejection was incomplete; v0.2.121 already contains the fail-closed guard.
+
+Cumulative re-check fixes include delimiter-safe draft key matching, cancellation propagation in selected suspend call paths and live migration-copy journal-mode validation. Atomic Chapter multi-card cut/paste and complete `.qbbak` restore remain disabled/open. Room schema v3 unchanged. Gradle build and tests require CI re-run; this version is not release-ready.
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_122_ChapterCQ_Clipboard_Fix.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_23.txt` · versionCode 127.
+
+---
+
+## Chapter CQ — second re-check fixes 0.2.121 (source delivery; CI re-run pending)
+
+Independent source re-check of v0.2.120 found additional correctness issues: delimiter-free legacy draft prefix matching could cross-delete `cc10` data when deleting `cc1`; single Chapter deletion did not prune the clipboard; Type CQ paste could mishandle Chapter/mixed-scope clipboard and clear the wrong scope; suspend `runCatching` wrappers could swallow cancellation; and the backup test did not prove the configured journal mode. v0.2.121 patches these paths and adds regression-test sources.
+
+The source now uses exact/delimited draft keys, invokes deletion cleanup for one Chapter, validates clipboard scope before Type CQ paste, propagates coroutine cancellation from shared/legacy editor and image operations, and checks live `PRAGMA journal_mode=truncate` on the migration copy connection. A manual SQLite fixture verified `cc1` deletion leaves `cc10` draft keys intact. This is not a Room/Android runtime test.
+
+Atomic Chapter multi-card cut/paste, full `.qbbak` restore, writer-vs-delete race, draft failure injection, shared-store/list refactor, Paging/performance and phone checks remain open. Gradle 8.14.3 download was blocked by `UnknownHostException: services.gradle.org`; Kotlin compile, JVM tests, instrumented tests and APKs are NOT RUN/NOT BUILT. Not release-ready.
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_121_ChapterCQ_Recheck_Fixes.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_22.txt` · versionCode 126.
+
+---
+
+## 0.2.120 — Chapter CQ Part 2/3 audit fixes (source delivery; CI/instrumented re-run pending)
+
+* Draft isolation: the legacy workspace now uses `legacy:new:*` / `legacy:edit:*` owners, separated from canonical full-screen editor keys. Chapter copy/duplicate no longer deletes the target chapter's unsaved New draft: `saveGroup` only deletes an explicitly supplied `editorDraftKey`.
+* Draft persistence status: New/Edit writers now distinguish legacy and canonical persistence, rethrow cancellation, show `FAILED` on actual Chapter canonical-store failure, and expose a retry action. A failed content save re-queues the snapshot rather than displaying false `SAVED`.
+* Archived boards: copy may preserve board codes already attached to the source card, subject to catalog existence; editing may keep already-linked archived boards but cannot add a new archived link.
+* Cleanup/navigation: empty-chapter delete removes canonical/isolated legacy new drafts transactionally; group/subject cleanup preflights legacy edit/new draft image references; subject cascade returns deleted chapter IDs and clears only their Chapter clipboard entries. Removed the old-workspace menu action while retaining the route as a verification fallback.
+* UI/backup: Detail load exceptions show Retry; Chapter search shows visible count; chapter-name Flow is remembered; migration-only backup DB copy uses Room `JournalMode.TRUNCATE` and test source asserts no WAL/SHM sidecars.
+* Safety guard: Chapter cut and multi-card paste remain disabled/fail-closed; atomic multi-card transaction is not implemented. Single-card copy logic remains available behind the existing disabled capability flag.
+* Added regression-test source for draft survival, archived-board copy/edit, legacy draft cleanup, empty chapter draft removal, Chapter JSON import warning/numbering/rollback, cascade clipboard cleanup, CardClipboard filtering and migration sidecar checks.
+* No Room schema or migration change (schema v3). **Gradle build was attempted but did not start**: Gradle 8.14.3 download failed with `UnknownHostException: services.gradle.org`. Compile, JVM, androidTest compile, instrumented and APK are all **NOT RUN / NOT BUILT**. Not release-ready.
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_120_ChapterCQ_Part2_3_Audit_Fixes.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_21.txt` · versionCode 125.
+
 # Changelog
+
+## 0.2.119 — Part 1 (foundation / read model) audit fixes (source delivery; CI re-run pending)
+
+* **Audit scope:** Part 1 files of the Chapter CQ plan (`domain/cq/*`, `data/repository/cq/*`, `ChapterCqDataDao` read/delete paths, `QuestionGroupKey`) were re-read line by line against plan §১৬.২–১৬.৪ and Type CQ.
+* **Fix 1 — `ChapterCqGroupMapper`:** the card's `unfilteredFallbackRating` used `kotlin.math.round` (round-half-to-even), so an average of exactly 2.5 or 4.5 gave 2 or 4. Rule U-1 (`QuestionCardRules.rating`) says ties round up, and `roundToInt()` is what the same rule uses. Changed to `roundToInt()`; new JVM test `fallback rating rounds an exact half up as rule U-1 states`. Type CQ has the identical `round(...)` line in `TypeCqQuestionRepositoryImpl.group`; it was **not** changed (Type CQ behavior is frozen) — decision pending.
+* **Fix 2 — missing test (plan §১৬.৪ / §১৮ open gap):** added `TypeCqQuestionStoreAdapterContractTest` (androidTest, 8 tests): core read/delete by group key, editor save forcing the container id, search, catalog field mapping, board add + duplicate code, legacy draft round trip, duplicate/copy, stimulus-category link.
+* No schema (Room v3), DAO, navigation or backup change. Not compiled locally (no Gradle/SDK here); verify via CI + instrumented.
+
+Files: `QuestionBank_RenderingPerformance_v0_2_119_ChapterCQ_Part1_Audit_Fixes.zip`, `Chapter_CQ_Like_Type_CQ_Plan_v3_20.txt`.
 
 ## 0.2.118 — Editor/Backup compile fixes (CI run #14 failure; re-run pending)
 
@@ -507,3 +894,21 @@ Files: `QuestionBank_RenderingPerformance_v0_2_112_ChapterCQ_Audit_Fixes.zip`, `
 - Added source for migrating legacy v1/v2 backup database copies through Room 1→2→3 migrations.
 - Added draft mapping JVM test source and legacy backup migration Android test source.
 - **Not release-ready:** Gradle/Android tests were not run in this environment; UI Paging, atomic clipboard, device parity/performance and real backup archive/media acceptance remain open.
+
+## 2026-12-10 — v0.2.126 Chapter CQ draft-owner scope guard
+
+- Fixed the invalid `else ->` branch in `AppContainer.editorDrafts.ownerExists` and added the missing `ChapterCqDraftOwnerGuard` import.
+- Centralized scope routing in `ChapterCqDraftOwnerGuard.ownerExistsForScope`; Chapter CQ validates a live owner while Type CQ retains its prior behavior.
+- Added Android regression-test source for Type CQ pass-through, ghost Chapter rejection and live Chapter owner retention.
+- Added and ran a pre-CI static source gate: 380 Kotlin source files scanned for misplaced `else ->`; new import targets, DAO declarations, tests and delivery identity checked. PASS.
+- Gradle compile/JVM/Android tests were not run because the wrapper could not download Gradle 8.14.3 (network DNS failure). Room schema unchanged (3). Not release-ready pending CI and remaining project gates.
+
+
+## 2026-12-10 — v0.2.127 Chapter CQ data-integrity audit fixes
+
+- Legacy single-question duplicate and shared-stimulus detach now copy stimulus image, board/year and stimulus-category relations together; cloned relations are read back inside the Room transaction.
+- Existing archived question/stimulus category links can be retained during edit and copied from an existing card, while new unlinked archived category assignments remain rejected.
+- Added six Chapter CQ Android regression-test sources for duplicate/detach metadata and archived-category behavior. These tests have not been run locally.
+- Added `scripts/check_chapter_cq_data_integrity.py`; both Chapter CQ pre-CI static gates passed across 380 Kotlin files and 103 inventory paths (23,883 lines).
+- versionCode 132; versionName `0.2.127-chapter-cq-data-integrity-audit-fixes`; Room schema remains v3.
+- Gradle compile, tests, assembly and phone checks remain NOT RUN because the Gradle 8.14.3 distribution could not be downloaded (`UnknownHostException: services.gradle.org`). Not release-ready pending CI and the remaining project gates.

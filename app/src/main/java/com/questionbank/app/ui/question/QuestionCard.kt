@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.questionbank.app.domain.concept.ConceptBadge
 import com.questionbank.app.domain.cq.CqCategory
 import com.questionbank.app.domain.question.BoardItem
 import com.questionbank.app.domain.question.QuestionCardRules
@@ -65,6 +66,7 @@ import com.questionbank.app.domain.question.SavedGroup
 import com.questionbank.app.media.ImagePipeline
 import com.questionbank.app.media.ImageScope
 import com.questionbank.app.ui.components.NotYetMenuItem
+import com.questionbank.app.ui.concept.ConceptButton
 import com.questionbank.app.ui.format.toBengali
 import com.questionbank.app.ui.theme.LocalDarkTheme
 import com.questionbank.app.ui.theme.QuestionCardPalette
@@ -76,7 +78,7 @@ fun QuestionCard(
     group: SavedGroup,
     boards: List<BoardItem> = emptyList(),
     imagePipeline: ImagePipeline? = null,
-    imageScope: ImageScope = ImageScope.TYPE_CQ,
+    imageScope: ImageScope,
     selected: Boolean = false,
     onToggleSelected: ((Boolean) -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
@@ -85,6 +87,10 @@ fun QuestionCard(
     onDetail: (() -> Unit)? = null,
     categories: List<CqCategory> = emptyList(),
     onSetStimulusCategories: ((List<String>, (Boolean) -> Unit) -> Unit)? = null,
+    /** The card's concept button colour (step C2). Null = the card has no concept (grey button). */
+    conceptBadge: ConceptBadge? = null,
+    /** Opens the concept window. Null = no concept button on this card (import previews). */
+    onConcept: (() -> Unit)? = null,
 ) {
     val dark = LocalDarkTheme.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -340,6 +346,15 @@ fun QuestionCard(
                     }
                 }
             }
+            // Step C2: the concept button sits in the bottom-right corner of every saved card.
+            if (onConcept != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    ConceptButton(conceptBadge, onConcept)
+                }
+            }
         }
     }
 }
@@ -358,12 +373,18 @@ private fun StimulusCategoryDropdown(
     val names = selectedIds.mapNotNull { id -> categories.firstOrNull { it.id == id }?.name }
     val label = names.joinToString(", ")
     val visibleOptions = categories.filter { !it.archived || it.id in selectedIds }
+    // The field takes the colour of the first selected category that has one; text flips to dark on light colours.
+    val pickedRgb = selectedIds.firstNotNullOfOrNull { id ->
+        com.questionbank.app.domain.cq.CategoryPalette.rgb(categories.firstOrNull { it.id == id }?.color)
+    }
+    val fieldBackground = pickedRgb?.let { Color(0xFF000000L or (it.toLong() and 0xFFFFFFL)) } ?: Color.White.copy(alpha = 0.13f)
+    val onField = if (pickedRgb != null && com.questionbank.app.domain.cq.CategoryPalette.useDarkTextOn(pickedRgb)) Color(0xFF1B1B1B) else Color.White
 
     Box(modifier.height(32.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().fillMaxHeight()
                 .clip(RoundedCornerShape(6.dp))
-                .background(Color.White.copy(alpha = 0.13f))
+                .background(fieldBackground)
                 .clickable(enabled = enabled) { expanded = true }
                 .padding(start = 7.dp, end = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -371,12 +392,12 @@ private fun StimulusCategoryDropdown(
             Text(
                 text = label.ifBlank { placeholder },
                 modifier = Modifier.weight(1f).horizontalScroll(scrollState),
-                color = if (label.isBlank()) Color.White.copy(alpha = 0.68f) else Color.White,
+                color = if (label.isBlank()) Color.White.copy(alpha = 0.68f) else onField,
                 fontSize = 10.sp,
                 maxLines = 1,
                 softWrap = false,
             )
-            Text("▾", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
+            Text("▾", color = onField.copy(alpha = 0.9f), fontSize = 13.sp)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             if (visibleOptions.isEmpty()) {
@@ -398,6 +419,7 @@ private fun StimulusCategoryDropdown(
                                 enabled = itemEnabled,
                                 onCheckedChange = null,
                             )
+                            com.questionbank.app.ui.components.CategoryColorDot(category.color, Modifier.padding(horizontal = 6.dp))
                             Text(
                                 if (category.archived) "${category.name} (আর্কাইভড)" else category.name,
                                 color = if (itemEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,

@@ -1,5 +1,8 @@
 package com.questionbank.app.ui.question
 
+import com.questionbank.app.domain.cq.CqScopeSpec
+import com.questionbank.app.domain.concept.ConceptBadge
+import com.questionbank.app.domain.repository.ConceptRepository
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,13 +20,16 @@ import com.questionbank.app.domain.question.SavedGroup
 import com.questionbank.app.domain.question.SearchOutcome
 import com.questionbank.app.domain.question.SaveResult
 import com.questionbank.app.domain.question.TypeCqQuestionRepository
-import com.questionbank.app.domain.hierarchy.TopicPath
-import com.questionbank.app.domain.hierarchy.TypeCqHierarchyRepository
+import com.questionbank.app.domain.cq.CqCrumb
 import com.questionbank.app.data.local.entity.TypeCqQuestionCategoriesEntity
 import com.questionbank.app.data.local.entity.TypeCqQuestionTypesEntity
+import com.questionbank.app.domain.question.CardSortRules
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -58,9 +64,18 @@ sealed interface SearchUiState {
 class QuestionListViewModel(
     private val topicId: String,
     private val repository: TypeCqQuestionRepository,
-    hierarchyRepository: TypeCqHierarchyRepository,
+    /** Breadcrumb of the container (Type: subject > chapter > topic; Chapter: subject > chapter). Empty list = not found. */
+    crumbsFlow: Flow<List<CqCrumb>>,
     categoriesFlow: Flow<List<TypeCqQuestionCategoriesEntity>> = flowOf(emptyList()),
     questionTypesFlow: Flow<List<TypeCqQuestionTypesEntity>> = flowOf(emptyList()),
+    /** Which CQ scope this list belongs to; decides the clipboard scope that may be pasted here. Default = Type CQ. */
+    private val scopeSpec: CqScopeSpec = CqScopeSpec.TYPE,
+    /** Wording and data-safety extras (plan P2b, K1–K4). Default = today's Type list. */
+    val profile: CqListProfile = CqListProfile.TYPE,
+    /** The shared copy/cut clipboard. Only used when [CqListProfile.keepClipboardInSync] is on: deleted cards leave it (K1). */
+    private val clipboard: CardClipboard? = null,
+    /** Concepts of this scope (step C2): only the button colours of the cards are read here. Null = no concept button. */
+    private val concepts: ConceptRepository? = null,
 ) : ViewModel() {
 
     val groups: StateFlow<List<SavedGroup>?> = repository.observeGroups(topicId)
@@ -68,8 +83,17 @@ class QuestionListViewModel(
         .map<List<SavedGroup>, List<SavedGroup>?> { it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val topicPath: StateFlow<TopicPath?> = hierarchyRepository.observeTopicPath(topicId)
+    val crumbs: StateFlow<List<CqCrumb>?> = crumbsFlow
+        .map<List<CqCrumb>, List<CqCrumb>?> { it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /**
+     * Card key ("s-..." / "q-...") -> concept button colour, for every card of this topic / chapter, read by one query.
+     * Cards without a concept are simply absent. A read failure leaves the buttons grey instead of breaking the list.
+     */
+    val conceptBadges: StateFlow<Map<String, ConceptBadge>> = (concepts?.observeBadges(topicId) ?: flowOf<Map<String, ConceptBadge>>(emptyMap()))
+        .catch { emit(emptyMap()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /** v0.2.30c-2: the board names for the chips on the cards. */
     val boardCatalog: StateFlow<List<BoardItem>> = repository.observeBoards()
@@ -112,7 +136,12 @@ class QuestionListViewModel(
             } else if (currentGroups == null) {
                 SearchUiState.Idle
             } else {
-                when (val outcome = repository.search(topicId, text, f, currentGroups)) {
+                val outcome = if (profile.backgroundListWork) {
+                    withContext(Dispatchers.Default) { repository.search(topicId, text, f, currentGroups) }
+                } else {
+                    repository.search(topicId, text, f, currentGroups)
+                }
+                when (outcome) {
                     SearchOutcome.NoTerms -> SearchUiState.NoTerms
                     is SearchOutcome.Found -> SearchUiState.Results(outcome.groups)
                     is SearchOutcome.Failed -> SearchUiState.Failed(outcome.reason)
@@ -120,6 +149,24 @@ class QuestionListViewModel(
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchUiState.Idle)
+
+    /**
+     * K3: the cards to show (search result or whole list) in the chosen order, sorted on Dispatchers.Default. Used by the screen only
+     * when [CqListProfile.backgroundListWork] is on (Chapter); the Type list keeps sorting in the composition as before.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val visibleGroups: StateFlow<List<SavedGroup>> = combine(
+        groups,
+        searchState,
+        combine(snapshotFlow { sort }, questionTypeCatalog) { selectedSort, types -> selectedSort to types.map { it.questionTypeId } },
+        combine(snapshotFlow { query }, snapshotFlow { filter }) { text, activeFilter -> text to activeFilter },
+    ) { source, search, (selectedSort, typeIds), (text, activeFilter) ->
+        val searching = (text.isNotBlank() || !activeFilter.isEmpty) && search != SearchUiState.Idle
+        val base = if (!searching) source.orEmpty() else (search as? SearchUiState.Results)?.groups.orEmpty()
+        Triple(base, selectedSort, typeIds)
+    }.mapLatest { (base, selectedSort, typeIds) ->
+        withContext(Dispatchers.Default) { CardSortRules.sort(base, selectedSort, typeIds) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun openSearch() {
         searchOpen = true
@@ -153,8 +200,9 @@ class QuestionListViewModel(
             return
         }
         viewModelScope.launch {
-            deleteMessage = if (repository.deleteGroup(topicId, key)) "প্রশ্ন কার্ড মুছে ফেলা হয়েছে।" else
-                "কার্ডটি মুছতে পারেনি। প্রশ্নটি কোনো সংরক্ষিত প্রশ্নপত্রে ব্যবহৃত হলে তা মুছতে বাধা দেবে।"
+            val deleted = repository.deleteGroup(topicId, key)
+            if (deleted && profile.keepClipboardInSync) clipboard?.removeGroups(scopeSpec.scopeId, topicId, setOf(key))
+            deleteMessage = if (deleted) "প্রশ্ন কার্ড মুছে ফেলা হয়েছে।" else profile.deleteOneFailed
         }
     }
 
@@ -162,8 +210,9 @@ class QuestionListViewModel(
         val keys = groupKeys.distinct()
         if (keys.isEmpty()) return
         viewModelScope.launch {
-            deleteMessage = if (repository.deleteGroups(topicId, keys)) "${keys.size} টি সম্পূর্ণ প্রশ্ন কার্ড মুছে ফেলা হয়েছে।" else
-                "নির্বাচিত কার্ডগুলোর কোনোটি সংরক্ষিত প্রশ্নপত্রে ব্যবহৃত বা আর উপলভ্য থাকায় পুরো নির্বাচন মুছে ফেলা যায়নি।"
+            val deleted = repository.deleteGroups(topicId, keys)
+            if (deleted && profile.keepClipboardInSync) clipboard?.removeGroups(scopeSpec.scopeId, topicId, keys.toSet())
+            deleteMessage = if (deleted) "${keys.size} টি সম্পূর্ণ প্রশ্ন কার্ড মুছে ফেলা হয়েছে।" else profile.deleteManyFailed
         }
     }
 
@@ -219,11 +268,20 @@ class QuestionListViewModel(
      */
     fun pasteCards(content: CardClipboard.Content, onDone: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val entries = content.entries.filter { it.scope == "type_cq" }.let { scoped ->
-                if (content.cut) scoped.filter { it.containerId != topicId } else scoped
+            if (!content.isExclusiveTo(scopeSpec.scopeId)) {
+                val containsTypeCards = content.entries.any { it.scope == scopeSpec.scopeId }
+                deleteMessage = if (containsTypeCards) {
+                    "একাধিক CQ scope-এর কার্ড একসঙ্গে পেস্ট করা যাবে না।"
+                } else {
+                    "এই ক্লিপবোর্ডে ${if (scopeSpec.scopeId == CqScopeSpec.TYPE_CQ) "Type CQ" else "Chapter CQ"}-র কার্ড নেই।"
+                }
+                // Wrong-scope or mixed content must remain available to its owner.
+                onDone(false)
+                return@launch
             }
+            val entries = if (content.cut) content.entries.filter { it.containerId != topicId } else content.entries
             if (entries.isEmpty()) {
-                deleteMessage = "কাট করা কার্ড এই টপিকেই আছে, তাই সরানোর কিছু নেই।"
+                deleteMessage = "কাট করা কার্ড এই ${profile.containerLocative}ই আছে, তাই সরানোর কিছু নেই।"
                 onDone(content.cut)
                 return@launch
             }
@@ -246,7 +304,7 @@ class QuestionListViewModel(
             }
             deleteMessage = when {
                 failed == 0 && removed -> "${copied.toBengali()} টি কার্ড সরানো হয়েছে।"
-                !removed -> "${copied.toBengali()} টি কার্ড পেস্ট হয়েছে, কিন্তু আগের জায়গা থেকে মুছতে পারেনি (প্রশ্নপত্রে ব্যবহৃত হতে পারে)।"
+                !removed -> "${copied.toBengali()} টি কার্ড পেস্ট হয়েছে, কিন্তু আগের জায়গা থেকে মুছতে পারেনি ${profile.cutSourceKept}"
                 else -> "${copied.toBengali()} টি কার্ড সরানো হয়েছে, ${failed.toBengali()} টি পাওয়া যায়নি।"
             }
             onDone(removed && failed == 0)

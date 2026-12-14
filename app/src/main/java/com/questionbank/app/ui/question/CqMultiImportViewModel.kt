@@ -84,7 +84,8 @@ class CqMultiImportViewModel(
     private val repository: TypeCqQuestionRepository,
     private val chapterInfo: suspend () -> MultiChapter?,
     private val importPicture: suspend (File) -> String = { error("ছবি আমদানির ব্যবস্থা দেওয়া হয়নি") },
-    private val base: File = CqImportFolder.defaultFolder(),
+    /** The Type CQ import folder ([CqImportFolder.folderFor] with [com.questionbank.app.domain.cq.CqScopeSpec.TYPE]); "Multi Create" is inside it. No default (plan ফ১). */
+    private val base: File,
     private val isReadable: (File) -> Boolean = { it.length() > 0L },
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {

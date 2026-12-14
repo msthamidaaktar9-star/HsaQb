@@ -206,8 +206,12 @@ fun QuestionEditorScreen(
                     DraftStatus.NONE -> "লেখা স্বয়ংক্রিয়ভাবে ড্রাফটে সংরক্ষিত হয়। অ্যাপ বন্ধ হলেও হারাবে না।"
                     DraftStatus.WAITING -> "ড্রাফটে সংরক্ষণ হচ্ছে…"
                     DraftStatus.SAVED -> "ড্রাফট সংরক্ষিত ✓ (এখনো প্রশ্ন হিসেবে সংরক্ষিত হয়নি)"
+                    DraftStatus.FAILED -> "ড্রাফট সংরক্ষণ ব্যর্থ হয়েছে। ইন্টারনাল স্টোরেজ পরীক্ষা করে আবার লিখুন।"
                 }
-                Text(status, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Text(status, style = MaterialTheme.typography.bodySmall, color = if (viewModel.draftStatus == DraftStatus.FAILED) cs.error else cs.onSurfaceVariant)
+                if (viewModel.draftStatus == DraftStatus.FAILED) {
+                    TextButton(onClick = viewModel::retryDraftSave) { Text("ড্রাফট আবার সংরক্ষণ করুন") }
+                }
                 if (invalidMarkFields.isNotEmpty()) Text("নম্বরের ঘরে শূন্যের বেশি বৈধ সংখ্যা দিন।", color = cs.error)
                 if (viewModel.duplicateWarning) Text("এই $containerLocative হুবহু একই প্রশ্নের লেখা পাওয়া গেছে। সংরক্ষণের আগে যাচাই করুন।", color = cs.error)
                 if (viewModel.restoredFromDraft) Text("আগের অসমাপ্ত লেখা ফিরিয়ে আনা হয়েছে।", style = MaterialTheme.typography.bodyMedium, color = cs.primary)
@@ -310,8 +314,8 @@ fun QuestionEditorScreen(
                             index = i,
                             full = full,
                             boards = boards,
-                            categories = categories.map { EdCategoryOption(it.categoryId, it.name, it.isArchived != 0L) },
-                            onAddCategory = viewModel::addCategory,
+                            categories = categories.map { EdCategoryOption(it.categoryId, it.name, it.isArchived != 0L, it.color) },
+                            onAddCategory = { n, c -> viewModel.addCategory(n, c) },
                             pipeline = imagePipeline,
                             imageScope = imageScope,
                             imageImportTracker = imageImportTracker,
@@ -347,7 +351,7 @@ private fun QuestionBlockCard(
     full: Boolean,
     boards: List<BoardItem>,
     categories: List<EdCategoryOption>,
-    onAddCategory: suspend (String) -> Boolean,
+    onAddCategory: suspend (String, String) -> Boolean,
     pipeline: ImagePipeline,
     imageScope: ImageScope,
     imageImportTracker: ImageImportTracker,

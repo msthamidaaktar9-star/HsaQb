@@ -14,11 +14,15 @@ class CardClipboard {
             require(scope == "type_cq" || scope == "chapter_cq")
             require(containerId.isNotBlank() && groupKey.isNotBlank())
         }
-        /** Source-compatible adapter for existing Type CQ call-sites. */
-        constructor(topicId: String, groupKey: String) : this("type_cq", topicId, groupKey)
+        // No two-argument constructor on purpose (plan P2a): the scope must always be passed, so a Chapter card can
+        // never be put on the clipboard under the Type CQ scope by mistake.
         val topicId: String get() = containerId
     }
-    data class Content(val entries: List<Entry>, val cut: Boolean)
+    data class Content(val entries: List<Entry>, val cut: Boolean) {
+        /** True only for a non-empty clipboard whose every entry belongs to one CQ scope. */
+        fun isExclusiveTo(scope: String): Boolean =
+            scope.isNotBlank() && entries.isNotEmpty() && entries.all { it.scope == scope }
+    }
 
     private val state = MutableStateFlow<Content?>(null)
     val content: StateFlow<Content?> = state
@@ -29,5 +33,23 @@ class CardClipboard {
 
     fun clear() {
         state.value = null
+    }
+
+    /** Remove entries whose source containers were deleted, preserving other-scope clipboard entries. */
+    fun removeContainers(scope: String, containerIds: Set<String>) {
+        if (scope.isBlank() || containerIds.isEmpty()) return
+        val current = state.value ?: return
+        val remaining = current.entries.filterNot { it.scope == scope && it.containerId in containerIds }
+        state.value = remaining.takeIf { it.isNotEmpty() }?.let { Content(it, current.cut) }
+    }
+
+    /** Remove deleted cards only from the matching scope/container; unrelated clipboard entries survive. */
+    fun removeGroups(scope: String, containerId: String, groupKeys: Set<String>) {
+        if (scope.isBlank() || containerId.isBlank() || groupKeys.isEmpty()) return
+        val current = state.value ?: return
+        val remaining = current.entries.filterNot {
+            it.scope == scope && it.containerId == containerId && it.groupKey in groupKeys
+        }
+        state.value = remaining.takeIf { it.isNotEmpty() }?.let { Content(it, current.cut) }
     }
 }

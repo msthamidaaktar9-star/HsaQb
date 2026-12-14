@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,8 +99,10 @@ class BackupLegacyMigrationTest {
             assertEquals("The selected v$version backup file must be byte-for-byte untouched", originalHash, sha256(source))
             val migrated = BackupInspector.inspect(candidate, expectedHash = currentHash)
             assertTrue("v$version migration failed: ${migrated.problem}", migrated.ok)
-            assertEquals(3, migrated.databaseVersion)
+            assertEquals(4, migrated.databaseVersion)
             assertEquals(1L, migrated.counts?.subjects)
+            assertFalse("The migrated TRUNCATE-mode copy must not leave a WAL sidecar", File(candidate.absolutePath + "-wal").exists())
+            assertFalse("The migrated TRUNCATE-mode copy must not leave a SHM sidecar", File(candidate.absolutePath + "-shm").exists())
         }
     }
 }

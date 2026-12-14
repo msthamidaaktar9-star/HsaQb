@@ -246,13 +246,13 @@ class BackupService(
                 ?: error("বর্তমান ডাটাবেসের Room পরিচয় যাচাই করা যায়নি।")
             val sourceVersion = sourceCheck.databaseVersion ?: 0
             when {
-                sourceVersion == 3 -> Unit // Current schema: the identity hash must match below.
-                sourceVersion in 1..2 -> migrateLegacyDatabaseCopy(context, file)
+                sourceVersion == 4 -> Unit // Current schema: the identity hash must match below.
+                sourceVersion in 1..3 -> migrateLegacyDatabaseCopy(context, file)
                 else -> error("এই ব্যাকআপের ডাটাবেস সংস্করণ $sourceVersion সমর্থিত নয়।")
             }
             val check = BackupInspector.inspect(file, expectedHash = liveHash)
             val counts = check.counts
-            if (!check.ok || counts == null || check.databaseVersion != 3) {
+            if (!check.ok || counts == null || check.databaseVersion != 4) {
                 discardCandidate()
                 return@withContext PrepareResult.Rejected(check.problem ?: "ব্যাকআপটি বর্তমান ডাটাবেস কাঠামোতে আপগ্রেড করা যায়নি।")
             }
@@ -351,8 +351,8 @@ class BackupService(
             withContext(Dispatchers.IO) {
                 require(candidateFile.isFile) { "Backup candidate is missing" }
                 val source = BackupInspector.inspect(candidateFile)
-                require(source.ok && source.databaseVersion != null && source.databaseVersion in 1..2) {
-                    "Only valid Question Bank schema v1/v2 backups can be migrated"
+                require(source.ok && source.databaseVersion != null && source.databaseVersion in 1..3) {
+                    "Only valid Question Bank schema v1/v2/v3 backups can be migrated"
                 }
                 val migrationFile = context.getDatabasePath(MIGRATION_COPY_DB_NAME)
                 context.deleteDatabase(MIGRATION_COPY_DB_NAME)
@@ -368,23 +368,30 @@ class BackupService(
                         MIGRATION_COPY_DB_NAME,
                     )
                         .setDriver(BundledSQLiteDriver())
-                        .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                        .addMigrations(QuestionBankDatabase.MIGRATION_1_2, QuestionBankDatabase.MIGRATION_2_3)
+                        .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
+                        .addMigrations(QuestionBankDatabase.MIGRATION_1_2, QuestionBankDatabase.MIGRATION_2_3, QuestionBankDatabase.MIGRATION_3_4)
                         .addCallback(QuestionBankDatabase.CANONICAL_OBJECTS_CALLBACK)
                         .build()
                     try {
                         // First connection triggers Room migration + schema validation. The Room callback
                         // reinstalls canonical FTS/triggers on the migrated backup copy.
                         migrationDb.useReaderConnection { connection ->
-                            connection.usePrepared("SELECT 1") { statement -> statement.step() }
+                            connection.usePrepared("PRAGMA journal_mode") { statement ->
+                                check(statement.step()) { "Could not read migration journal mode" }
+                                val actualMode = statement.getText(0)
+                                check(actualMode.equals("truncate", ignoreCase = true)) {
+                                    "Expected TRUNCATE journal mode for backup migration copy; got $actualMode"
+                                }
+                            }
+                            connection.usePrepared("SELECT 1") { statement -> check(statement.step()) }
                         }
                     } finally {
                         migrationDb.close()
                     }
                     BackupInspector.deleteSidecars(migrationFile)
                     val migrated = BackupInspector.inspect(migrationFile)
-                    require(migrated.ok && migrated.databaseVersion == 3) {
-                        migrated.problem ?: "Legacy backup migration did not produce schema v3"
+                    require(migrated.ok && migrated.databaseVersion == 4) {
+                        migrated.problem ?: "Legacy backup migration did not produce schema v4"
                     }
                     migrationFile.copyTo(candidateFile, overwrite = true)
                     BackupInspector.deleteSidecars(candidateFile)

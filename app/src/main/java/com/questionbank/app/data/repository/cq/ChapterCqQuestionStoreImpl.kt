@@ -1,6 +1,8 @@
 package com.questionbank.app.data.repository.cq
 
 import com.questionbank.app.data.local.dao.ChapterCqDataDao
+import com.questionbank.app.data.local.dao.NewConceptCopy
+import com.questionbank.app.data.local.dao.NewConceptPartCopy
 import com.questionbank.app.data.local.dao.SharedDataDao
 import com.questionbank.app.data.local.entity.BoardCatalogEntity
 import com.questionbank.app.domain.cq.CqCategory
@@ -22,6 +24,7 @@ import com.questionbank.app.domain.question.QuestionSolutionPart
 import com.questionbank.app.domain.question.CqLabel
 import com.questionbank.app.data.local.entity.*
 import com.questionbank.app.data.local.dao.ChapterCqQuestionWriteBundle
+import com.questionbank.app.domain.cq.CqScopeSpec
 import com.questionbank.app.domain.question.QuestionGroupKey
 import com.questionbank.app.domain.question.SubQuestionInput
 import com.questionbank.app.domain.question.BoardItem
@@ -34,6 +37,7 @@ import com.questionbank.app.domain.question.SavedGroup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -104,9 +108,13 @@ class ChapterCqQuestionStoreImpl(
         rows.map { CqCategory(it.categoryId, it.name, it.isArchived != 0L, it.description, it.color, it.icon, it.sortOrder) }
     }
 
-    override fun observeQuestionTypes(): Flow<List<CqQuestionTypeOption>> = kotlinx.coroutines.flow.flowOf(
-        CqLabel.entries.map { CqQuestionTypeOption(it.typeId, it.typeLabel, true, it.typeCode, it.sortOrder.toLong()) },
-    )
+    override fun observeQuestionTypes(): Flow<List<CqQuestionTypeOption>> = sharedDao.observeQuestionTypeCatalog()
+        .map { rows -> ChapterCqQuestionTypeCatalog.merge(rows) }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            com.questionbank.app.ActivityLog.error("DB-FAIL", "chapter observeQuestionTypes failed, using fixed names: ${error.javaClass.simpleName}", error)
+            emit(ChapterCqQuestionTypeCatalog.fixedOptions())
+        }
 
     override suspend fun loadGroup(containerId: String, groupKey: String): SavedGroup? {
         if (containerId.isBlank()) return null
@@ -190,7 +198,20 @@ class ChapterCqQuestionStoreImpl(
         }
     }
 
-    override suspend fun saveGroup(containerId: String, input: QuestionGroupInput): SaveResult {
+    override suspend fun saveGroup(containerId: String, input: QuestionGroupInput): SaveResult =
+        loggedWrite("saveGroup(create)", "chapter=$containerId questions=${input.subQuestions.size}") {
+            // Ordinary editor/import saves cannot opt into archived-category preservation.
+            saveGroupInternal(containerId, input, emptySet(), emptySet())
+        }
+
+    /** Only copyGroupToContainer may provide allowlists, derived from the persisted source card. */
+    private suspend fun saveGroupInternal(
+        containerId: String,
+        input: QuestionGroupInput,
+        allowArchivedQuestionCategoryIds: Set<String>,
+        allowArchivedStimulusCategoryIds: Set<String>,
+        conceptCopy: NewConceptCopy? = null,
+    ): SaveResult {
         if (containerId.isBlank() || dao.chapterExists(containerId) != 1) return SaveResult.TopicMissing
         val snapshot = input.copy(topicId = containerId)
         val checked = when (val value = QuestionRules.check(snapshot)) {
@@ -207,12 +228,22 @@ class ChapterCqQuestionStoreImpl(
         if (!hasStimulus && (snapshot.stimulusCategoryIds.isNotEmpty() || checked.stimulusBoards.isNotEmpty())) {
             return SaveResult.Failed("উদ্দীপক ছাড়া উদ্দীপকের বোর্ড/ক্যাটাগরি রাখা যাবে না")
         }
-        val availableBoards = sharedDao.observeBoards().first().filter { it.isArchived == 0L }.map { it.code }.toSet()
+        val boardCatalog = sharedDao.observeBoards().first().associateBy { it.code }
+        val preservedArchived = snapshot.allowArchivedBoardCodes
         val allTags = checked.stimulusBoards + checked.boards.values.flatten()
-        val unknown = allTags.firstOrNull { it.boardCode !in availableBoards }
-        if (unknown != null) return SaveResult.Failed("অজানা বা নিষ্ক্রিয় বোর্ড: ${unknown.boardCode}")
-        if (snapshot.stimulusCategoryIds.any { dao.activeChapterCategory(it) != 1 }) return SaveResult.Failed("উদ্দীপকের কোনো ক্যাটাগরি আর সক্রিয় নেই")
-        if (checked.categories.values.flatten().any { dao.activeChapterCategory(it) != 1 }) return SaveResult.Failed("প্রশ্নের কোনো ক্যাটাগরি আর সক্রিয় নেই")
+        val invalidBoard = allTags.firstOrNull { tag ->
+            val board = boardCatalog[tag.boardCode]
+            board == null || (board.isArchived != 0L && tag.boardCode !in preservedArchived)
+        }
+        if (invalidBoard != null) return SaveResult.Failed("অজানা বা নিষ্ক্রিয় বোর্ড: ${invalidBoard.boardCode}")
+        if (snapshot.stimulusCategoryIds.any {
+                dao.activeChapterCategory(it) != 1 &&
+                    (it !in allowArchivedStimulusCategoryIds || dao.chapterCategoryExists(it) != 1)
+            }) return SaveResult.Failed("উদ্দীপকের কোনো ক্যাটাগরি আর সক্রিয় নেই")
+        if (checked.categories.values.flatten().any {
+                dao.activeChapterCategory(it) != 1 &&
+                    (it !in allowArchivedQuestionCategoryIds || dao.chapterCategoryExists(it) != 1)
+            }) return SaveResult.Failed("প্রশ্নের কোনো ক্যাটাগরি আর সক্রিয় নেই")
         val allImageIds = snapshot.stimulusImages.map { it.imageId } + snapshot.solutionPartsByLabel.values.flatten().filter { it.partType == "IMAGE" }.mapNotNull { it.imageId }
         if (allImageIds.any { it.isBlank() || dao.imageExists(it) != 1 }) return SaveResult.Failed("ছবির তথ্য পাওয়া যায়নি; ছবিটি আবার যোগ করুন")
         return try {
@@ -265,14 +296,24 @@ class ChapterCqQuestionStoreImpl(
                 }
                 ChapterCqQuestionWriteBundle(question, parts, boardRows, categoryRows)
             }
-            val draftOwnerId = com.questionbank.app.domain.cq.CqScopeSpec.CHAPTER.newDraftOwnerId(containerId)
-            val draftKey = com.questionbank.app.domain.cq.CqScopeSpec.CHAPTER.editorDraftKey(draftOwnerId)
+            val draftKey = snapshot.editorDraftKey
             val (saved, _) = withImageCleanup(
-                { draftImageIds(sharedDao.metadata(draftKey)).toList() },
+                { if (draftKey == null) emptyList() else draftImageIds(sharedDao.metadata(draftKey)).toList() },
                 {
                     beforeWrite()
-                    dao.saveChapterGroup(containerId, stimulusRow, stimulusBoardRows, stimulusImageRows,
-                        stimulusCategoryIds, bundles, draftKey)
+                    dao.saveChapterGroup(
+                        chapterId = containerId,
+                        stimulusRow = stimulusRow,
+                        stimulusBoards = stimulusBoardRows,
+                        stimulusImages = stimulusImageRows,
+                        stimulusCategoryIds = stimulusCategoryIds,
+                        questionRows = bundles,
+                        draftKey = draftKey,
+                        allowArchivedBoardCodes = preservedArchived,
+                        allowArchivedQuestionCategoryIds = allowArchivedQuestionCategoryIds,
+                        allowArchivedStimulusCategoryIds = allowArchivedStimulusCategoryIds,
+                        conceptCopy = conceptCopy,
+                    )
                 },
             )
             if (saved) SaveResult.Saved(stimulusId, bundles.map { it.question.questionId })
@@ -284,7 +325,10 @@ class ChapterCqQuestionStoreImpl(
         }
     }
 
-    override suspend fun updateGroup(containerId: String, input: GroupEditInput): UpdateResult {
+    override suspend fun updateGroup(containerId: String, input: GroupEditInput): UpdateResult =
+        loggedWrite("updateGroup(edit)", "chapter=$containerId group=${input.groupKey}") { updateGroupInternal(containerId, input) }
+
+    private suspend fun updateGroupInternal(containerId: String, input: GroupEditInput): UpdateResult {
         if (containerId.isBlank() || dao.chapterExists(containerId) != 1) return UpdateResult.GroupMissing
         val snapshot = input.copy(topicId = containerId)
         val original = loadGroup(containerId, snapshot.groupKey) ?: return UpdateResult.GroupMissing
@@ -302,6 +346,10 @@ class ChapterCqQuestionStoreImpl(
         }
         return try {
             if (QuestionGroupKey.parse(snapshot.groupKey) == null) return UpdateResult.GroupMissing
+            val wantedTags = checked.stimulusBoards?.tags.orEmpty() +
+                checked.boardUpdates.flatMap { it.change.tags } + checked.addBoards.values.flatten()
+            val unknownBoard = wantedTags.firstOrNull { sharedDao.boardCodeExists(it.boardCode) == 0 }
+            if (unknownBoard != null) return UpdateResult.Failed("অজানা বোর্ড: ${unknownBoard.boardCode}")
             val expectedIds = original.subQuestions.map { it.id }
             val existingRows = expectedIds.associateWith { dao.question(it) ?: return UpdateResult.GroupMissing }
             val now = clock()
@@ -405,7 +453,12 @@ class ChapterCqQuestionStoreImpl(
                 },
             )
             if (saved) UpdateResult.Updated
-            else UpdateResult.Failed("কার্ডের বর্তমান ডেটা বদলে গেছে বা সংরক্ষণ যাচাই ব্যর্থ হয়েছে")
+            else explainUpdateRefusal(
+                chapterId = containerId,
+                stimulusId = original.stimulusId,
+                stimulusImageIds = snapshot.stimulusImages.orEmpty().map { it.imageId },
+                solutionImageIds = snapshot.solutionPartsByLabel.orEmpty().values.flatten().filter { it.partType == "IMAGE" }.map { it.imageId },
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -413,10 +466,40 @@ class ChapterCqQuestionStoreImpl(
         }
     }
 
+    /**
+     * G23: the DAO answers only true/false. Type CQ names the reason when a write is refused; this does the same for a
+     * Chapter, using read-only checks run after the refusal (nothing was written). The last branch is the old generic text.
+     */
+    private suspend fun explainUpdateRefusal(
+        chapterId: String,
+        stimulusId: String?,
+        stimulusImageIds: List<String>,
+        solutionImageIds: List<String?>,
+    ): UpdateResult = try {
+        when {
+            dao.chapterExists(chapterId) != 1 -> UpdateResult.GroupMissing
+            stimulusId != null && dao.stimulusBelongsToChapter(stimulusId, chapterId) != 1 -> UpdateResult.GroupMissing
+            stimulusImageIds.any { dao.imageExists(it) != 1 } ->
+                UpdateResult.Failed("উদ্দীপকের কোনো ছবির তথ্য ডাটাবেজে নেই (ছবির ফাইল মুছে যাওয়ায় এমন হতে পারে)। ছবিটি সরিয়ে আবার যোগ করুন")
+            solutionImageIds.any { it.isNullOrBlank() || dao.imageExists(it) != 1 } ->
+                UpdateResult.Failed("সমাধানের কোনো ছবির তথ্য ডাটাবেজে নেই (ছবির ফাইল মুছে যাওয়ায় এমন হতে পারে)। ছবিটি সরিয়ে আবার যোগ করুন")
+            else -> UpdateResult.Failed("কার্ডের বর্তমান ডেটা বদলে গেছে বা সংরক্ষণ যাচাই ব্যর্থ হয়েছে")
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        UpdateResult.Failed("সংরক্ষণ প্রত্যাখ্যাত হয়েছে, কিন্তু কারণ যাচাই করা যায়নি")
+    }
+
     override suspend fun duplicateGroup(containerId: String, groupKey: String): SaveResult =
         copyGroupToContainer(containerId, groupKey, containerId)
 
-    override suspend fun copyGroupToContainer(sourceContainerId: String, groupKey: String, targetContainerId: String): SaveResult {
+    override suspend fun copyGroupToContainer(sourceContainerId: String, groupKey: String, targetContainerId: String): SaveResult =
+        loggedWrite("copyGroup", "from=$sourceContainerId group=$groupKey to=$targetContainerId") {
+            copyGroupToContainerInternal(sourceContainerId, groupKey, targetContainerId)
+        }
+
+    private suspend fun copyGroupToContainerInternal(sourceContainerId: String, groupKey: String, targetContainerId: String): SaveResult {
         if (sourceContainerId.isBlank() || targetContainerId.isBlank()) return SaveResult.TopicMissing
         val group = loadGroup(sourceContainerId, groupKey) ?: return SaveResult.Failed("উৎস কার্ড পাওয়া যায়নি")
         val blocks = group.subQuestions.map { sub ->
@@ -456,8 +539,35 @@ class ChapterCqQuestionStoreImpl(
             stimulusImages = group.stimulusImages,
             solutionPartsByLabel = solutionParts,
             stimulusCategoryIds = group.stimulusCategoryIds,
+            // Copying an existing card may preserve boards that were archived after assignment.
+            // The DAO still verifies that each code exists in the shared catalog.
+            allowArchivedBoardCodes = (group.stimulusBoards + group.subQuestions.flatMap { it.boards })
+                .map { it.boardCode }.toSet(),
         )
-        return saveGroup(targetContainerId, input)
+        // The allowlists are private to this operation and come only from the loaded, persisted source card.
+        return saveGroupInternal(
+            targetContainerId,
+            input,
+            allowArchivedQuestionCategoryIds = group.subQuestions.flatMap { it.categoryIds }.toSet(),
+            allowArchivedStimulusCategoryIds = group.stimulusCategoryIds.toSet(),
+            conceptCopy = conceptCopyOf(groupKey),
+        )
+    }
+
+    /** The concept of the source card as a copy with new ids (picture rows are shared), or null when the card has none. */
+    private suspend fun conceptCopyOf(groupKey: String): NewConceptCopy? {
+        val row = when (val key = QuestionGroupKey.parse(groupKey)) {
+            null -> null
+            is QuestionGroupKey.Parsed.Stimulus -> dao.conceptOfStimulus(key.id)
+            is QuestionGroupKey.Parsed.Single -> dao.conceptOfQuestion(key.id)
+        } ?: return null
+        val parts = dao.conceptPartsOf(row.conceptId)
+        if (parts.isEmpty()) return null
+        return NewConceptCopy(
+            conceptId = newId("${CqScopeSpec.CHAPTER_CQ}_concept"),
+            categoryId = row.categoryId,
+            parts = parts.map { NewConceptPartCopy(newId("${CqScopeSpec.CHAPTER_CQ}_conceptp"), it.partType, it.textContent, it.imageId) },
+        )
     }
 
     private fun draftImageIds(raw: List<String>): List<String> = raw.flatMap(::draftImageIdsFromJson).distinct()
@@ -495,7 +605,10 @@ class ChapterCqQuestionStoreImpl(
     override suspend fun deleteGroup(containerId: String, groupKey: String): Boolean =
         deleteGroups(containerId, listOf(groupKey))
 
-    override suspend fun deleteGroups(containerId: String, groupKeys: List<String>): Boolean {
+    override suspend fun deleteGroups(containerId: String, groupKeys: List<String>): Boolean =
+        loggedWrite("deleteGroups", "chapter=$containerId groups=${groupKeys.size}") { deleteGroupsInternal(containerId, groupKeys) }
+
+    private suspend fun deleteGroupsInternal(containerId: String, groupKeys: List<String>): Boolean {
         if (containerId.isBlank() || groupKeys.isEmpty() || groupKeys.any(String::isBlank) ||
             groupKeys.distinct().size != groupKeys.size
         ) return false
@@ -529,6 +642,32 @@ class ChapterCqQuestionStoreImpl(
         } catch (_: Exception) {
             false
         }
+    }
+
+    /**
+     * Activity-log lines for every Chapter write, like Type CQ (plan G12): DB-WRITE before, DB-WRITE with the
+     * outcome after, DB-FAIL for an exception or a Failed/false outcome. Ids and counts only, never question text.
+     */
+    private suspend fun <T> loggedWrite(op: String, detail: String, block: suspend () -> T): T {
+        com.questionbank.app.ActivityLog.event("DB-WRITE", "chapter $op $detail")
+        val result = try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            com.questionbank.app.ActivityLog.error("DB-FAIL", "chapter $op failed: ${error.javaClass.simpleName}: ${error.message}", error)
+            throw error
+        }
+        val outcome = when (result) {
+            is SaveResult.Failed -> "Failed: ${result.reason}"
+            is UpdateResult.Failed -> "Failed: ${result.reason}"
+            is Boolean -> result.toString()
+            else -> result?.let { it::class.java.simpleName } ?: "null"
+        }
+        val failed = result == false || result is SaveResult.Failed || result is UpdateResult.Failed
+        if (failed) com.questionbank.app.ActivityLog.error("DB-FAIL", "chapter $op outcome=$outcome")
+        else com.questionbank.app.ActivityLog.event("DB-WRITE", "chapter $op outcome=$outcome")
+        return result
     }
 
     override suspend fun addCustomBoard(rawCode: String, rawName: String): AddBoardResult {

@@ -25,6 +25,9 @@ import com.questionbank.app.data.repository.ChapterCqRepositoryImpl
 import com.questionbank.app.data.repository.cq.ChapterCqQuestionStoreImpl
 import com.questionbank.app.domain.question.AddBoardResult
 import com.questionbank.app.domain.question.CqLabel
+import com.questionbank.app.domain.question.BoardTag
+import com.questionbank.app.domain.question.BoardsInput
+import com.questionbank.app.domain.question.GroupEditInput
 import com.questionbank.app.domain.question.QuestionGroupInput
 import com.questionbank.app.domain.question.SubQuestionInput
 import kotlinx.coroutines.CompletableDeferred
@@ -113,6 +116,241 @@ class ChapterCqQuestionStoreTest {
         assertTrue(store.observeGroups("cc2").first().isEmpty())
     }
 
+
+    @Test fun questionTypeNamesFollowSharedCatalogWithFallback() = runBlocking {
+        fun name(id: String) = runBlocking { store.observeQuestionTypes().first().first { it.id == id }.label }
+        // Seeded catalog: same names as the fixed labels.
+        assertEquals(CqLabel.KA.typeLabel, name("qt_knowledge"))
+        // Rename on the reference page (Type CQ catalog) shows in Chapter CQ.
+        val typeRepo = com.questionbank.app.data.repository.TypeCqRepositoryImpl(db.typeCqReferenceDao(), db.categoryDataDao(), db.sharedDataDao())
+        assertTrue(typeRepo.renameQuestionType("qt_knowledge", "নতুন জ্ঞান"))
+        assertEquals("নতুন জ্ঞান", name("qt_knowledge"))
+        // Inactive type: fixed name, never missing.
+        assertTrue(typeRepo.setQuestionTypeActive("qt_knowledge", false))
+        assertEquals(CqLabel.KA.typeLabel, name("qt_knowledge"))
+        assertEquals(4, store.observeQuestionTypes().first().size)
+        // Row removed (damaged seed / restore): fallback for that type only.
+        db.useWriterConnection { connection ->
+            connection.exec("DELETE FROM type_cq_question_types WHERE question_type_id = 'qt_comprehension'")
+        }
+        assertEquals(CqLabel.KHA.typeLabel, name("qt_comprehension"))
+        assertEquals(4, store.observeQuestionTypes().first().size)
+    }
+
+    @Test fun legacyDuplicatePreservesStimulusBoardsAndCategories() = runBlocking {
+        val dao = db.chapterCqDataDao()
+        db.sharedDataDao().insertBoard(BoardCatalogEntity("board-clone", "ZQBCLONE01", "কপি বোর্ড", "CUSTOM", 0, 0, 1, 1))
+        db.categoryDataDao().insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-clone", "উদ্দীপক ক্যাটাগরি", "", "", "", 0, 0, 1, 1),
+        )
+        db.categoryDataDao().insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-clone-question", "প্রশ্ন ক্যাটাগরি", "", "", "", 1, 0, 1, 1),
+        )
+        dao.insertStimulus(ChapterCqStimuliEntity("stim-clone", "cc1", "উদ্দীপক", null, "সূত্র", 1, 1))
+        db.mediaDataDao().insertChapterImage(
+            ChapterCqImagesEntity("img-clone", "media/chapter_cq/img-clone.jpg", "img-clone.jpg", "img-clone.jpg", "image/jpeg", 320, 240, 80, "b".repeat(64), "READY", 1, 1),
+        )
+        assertTrue(repository.saveQuestion(question("q-clone-source", "cc1", "stim-clone", "ক", 1)))
+        dao.insertCategoryLink(ChapterCqQuestionCategoryLinksEntity("q-clone-source", "cat-clone-question", 1))
+        assertTrue(db.categoryDataDao().setChapterCategoryArchived("cat-clone-question", 1, 2) > 0)
+        dao.insertStimulusImage(ChapterCqStimulusImagesEntity("stim-clone", "img-clone", 0, "TOP"))
+        dao.insertStimulusBoard(ChapterCqStimulusBoardsEntity("sb-clone-source", "stim-clone", "ZQBCLONE01", 2024, 0))
+        assertTrue(store.setStimulusCategories("cc1", "stim-clone", null, listOf("cat-clone")))
+        assertTrue(db.categoryDataDao().setChapterCategoryArchived("cat-clone", 1, 3) > 0)
+
+        assertTrue(repository.duplicateQuestion("q-clone-source", "cc1"))
+        val duplicate = store.observeGroups("cc1").first().single { group ->
+            group.subQuestions.single().id != "q-clone-source"
+        }
+        assertEquals(listOf(BoardTag("ZQBCLONE01", 2024)), duplicate.stimulusBoards)
+        assertEquals(listOf("cat-clone"), duplicate.stimulusCategoryIds)
+        assertEquals(listOf("cat-clone-question"), duplicate.subQuestions.single().categoryIds)
+        assertEquals(listOf("img-clone"), duplicate.stimulusImages.map { it.imageId })
+        assertEquals("সূত্র", duplicate.referenceText)
+    }
+
+    @Test fun detachingSharedStimulusOnLegacyEditClonesAllStimulusMetadata() = runBlocking {
+        val dao = db.chapterCqDataDao()
+        db.sharedDataDao().insertBoard(BoardCatalogEntity("board-detach", "ZQBDETACH1", "সম্পর্কিত বোর্ড", "CUSTOM", 0, 0, 1, 1))
+        db.categoryDataDao().insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-detach", "উদ্দীপক ক্যাটাগরি", "", "", "", 0, 0, 1, 1),
+        )
+        dao.insertStimulus(ChapterCqStimuliEntity("stim-shared", "cc1", "পুরোনো উদ্দীপক", null, "সূত্র", 1, 1))
+        db.mediaDataDao().insertChapterImage(
+            ChapterCqImagesEntity("img-detach", "media/chapter_cq/img-detach.jpg", "img-detach.jpg", "img-detach.jpg", "image/jpeg", 320, 240, 80, "c".repeat(64), "READY", 1, 1),
+        )
+        assertTrue(repository.saveQuestion(question("q-detach-one", "cc1", "stim-shared", "ক", 1)))
+        assertTrue(repository.saveQuestion(question("q-detach-two", "cc1", "stim-shared", "খ", 2)))
+        dao.insertStimulusBoard(ChapterCqStimulusBoardsEntity("sb-detach-source", "stim-shared", "ZQBDETACH1", 2025, 0))
+        dao.insertStimulusCategory(ChapterCqStimulusCategoryLinksEntity("stim-shared", "cat-detach", 1))
+        dao.insertStimulusImage(ChapterCqStimulusImagesEntity("stim-shared", "img-detach", 0, "BOTTOM"))
+
+        val oldQuestion = dao.question("q-detach-one")!!
+        val oldStimulus = dao.stimulus("stim-shared")!!
+        assertTrue(repository.saveQuestionWithStimulus(
+            question = oldQuestion.copy(questionText = "সম্পাদিত প্রশ্ন", updatedAt = 2),
+            stimulus = oldStimulus.copy(stimulusText = "সম্পাদিত উদ্দীপক", updatedAt = 2),
+            solutionParts = dao.solutionParts("q-detach-one"),
+            boards = dao.questionBoards("q-detach-one"),
+            categories = dao.questionCategories("q-detach-one"),
+            mustUpdateExisting = true,
+            draftOwnerId = "legacy:edit:q-detach-one",
+        ))
+
+        val detachedStimulusId = dao.question("q-detach-one")!!.stimulusId!!
+        assertTrue(detachedStimulusId != "stim-shared")
+        assertEquals("stim-shared", dao.question("q-detach-two")!!.stimulusId)
+        assertEquals("পুরোনো উদ্দীপক", dao.stimulus("stim-shared")!!.stimulusText)
+        assertEquals("সম্পাদিত উদ্দীপক", dao.stimulus(detachedStimulusId)!!.stimulusText)
+        assertEquals(listOf("ZQBDETACH1"), dao.stimulusBoards(detachedStimulusId).map { it.boardCode })
+        assertEquals(listOf("cat-detach"), dao.stimulusCategoryIds(detachedStimulusId))
+        assertEquals(listOf("img-detach"), dao.stimulusImages(detachedStimulusId).map { it.imageId })
+    }
+
+    @Test fun copyingCardPreservesArchivedQuestionAndStimulusCategories() = runBlocking {
+        val categoryDao = db.categoryDataDao()
+        categoryDao.insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-copy-question-archived", "আর্কাইভ প্রশ্ন", "", "", "", 0, 0, 1, 1),
+        )
+        categoryDao.insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-copy-stimulus-archived", "আর্কাইভ উদ্দীপক", "", "", "", 1, 0, 1, 1),
+        )
+        val created = store.saveGroup(
+            "cc1",
+            QuestionGroupInput(
+                topicId = "cc1",
+                stimulusText = "উদ্দীপক",
+                subQuestions = listOf(SubQuestionInput(CqLabel.KA, "প্রশ্ন", "উত্তর")),
+                categoriesByLabel = mapOf(CqLabel.KA to listOf("cat-copy-question-archived")),
+                stimulusCategoryIds = listOf("cat-copy-stimulus-archived"),
+            ),
+        ) as com.questionbank.app.domain.question.SaveResult.Saved
+        assertTrue(categoryDao.setChapterCategoryArchived("cat-copy-question-archived", 1, 2) > 0)
+        assertTrue(categoryDao.setChapterCategoryArchived("cat-copy-stimulus-archived", 1, 2) > 0)
+
+        val copied = store.copyGroupToContainer("cc1", "s-${created.stimulusId}", "cc2")
+        assertTrue("Expected copied card to retain pre-existing archived category links, got $copied", copied is com.questionbank.app.domain.question.SaveResult.Saved)
+        val copiedGroup = store.observeGroups("cc2").first().single()
+        assertEquals(listOf("cat-copy-question-archived"), copiedGroup.subQuestions.single().categoryIds)
+        assertEquals(listOf("cat-copy-stimulus-archived"), copiedGroup.stimulusCategoryIds)
+    }
+
+    @Test fun editingStimulusCanKeepItsPreviouslyAssignedArchivedCategory() = runBlocking {
+        val categoryDao = db.categoryDataDao()
+        categoryDao.insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-stimulus-existing", "উদ্দীপকের পুরোনো ক্যাটাগরি", "", "", "", 0, 0, 1, 1),
+        )
+        val created = store.saveGroup(
+            "cc1",
+            QuestionGroupInput(
+                topicId = "cc1",
+                stimulusText = "আগের উদ্দীপক",
+                subQuestions = listOf(SubQuestionInput(CqLabel.KA, "প্রশ্ন", "উত্তর")),
+                stimulusCategoryIds = listOf("cat-stimulus-existing"),
+            ),
+        ) as com.questionbank.app.domain.question.SaveResult.Saved
+        assertTrue(categoryDao.setChapterCategoryArchived("cat-stimulus-existing", 1, 2) > 0)
+
+        val result = store.updateGroup(
+            "cc1",
+            GroupEditInput(
+                topicId = "cc1",
+                groupKey = "s-${created.stimulusId}",
+                stimulusText = "পরিবর্তিত উদ্দীপক",
+                subQuestions = listOf(SubQuestionInput(CqLabel.KA, "প্রশ্ন", "উত্তর")),
+                stimulusCategoryIds = listOf("cat-stimulus-existing"),
+            ),
+        )
+        assertEquals(com.questionbank.app.domain.question.UpdateResult.Updated, result)
+        val updated = store.loadGroup("cc1", "s-${created.stimulusId}")!!
+        assertEquals("পরিবর্তিত উদ্দীপক", updated.stimulusText)
+        assertEquals(listOf("cat-stimulus-existing"), updated.stimulusCategoryIds)
+    }
+
+    @Test fun categoryPickerCanRetainExistingArchivedLinksButCannotAddNewArchivedLinks() = runBlocking {
+        val categoryDao = db.categoryDataDao()
+        categoryDao.insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-question-old", "পুরোনো প্রশ্ন ক্যাটাগরি", "", "", "", 0, 0, 1, 1),
+        )
+        categoryDao.insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-question-new", "নতুন প্রশ্ন ক্যাটাগরি", "", "", "", 1, 0, 1, 1),
+        )
+        categoryDao.insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-question-not-linked", "অন্য আর্কাইভড ক্যাটাগরি", "", "", "", 2, 1, 1, 1),
+        )
+        categoryDao.insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-stimulus-old", "পুরোনো উদ্দীপক ক্যাটাগরি", "", "", "", 3, 0, 1, 1),
+        )
+        categoryDao.insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-stimulus-new", "নতুন উদ্দীপক ক্যাটাগরি", "", "", "", 4, 0, 1, 1),
+        )
+        categoryDao.insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-stimulus-not-linked", "অন্য আর্কাইভড উদ্দীপক ক্যাটাগরি", "", "", "", 5, 1, 1, 1),
+        )
+        assertTrue(repository.saveQuestion(question("q-category-picker", "cc1", null, "ক", 1)))
+        db.chapterCqDataDao().insertCategoryLink(ChapterCqQuestionCategoryLinksEntity("q-category-picker", "cat-question-old", 1))
+        daoArchive(categoryDao, "cat-question-old")
+        db.chapterCqDataDao().insertStimulus(ChapterCqStimuliEntity("stim-category-picker", "cc1", "উদ্দীপক", null, "", 1, 1))
+        assertTrue(repository.saveQuestion(question("q-category-picker-stimulus", "cc1", "stim-category-picker", "খ", 2)))
+        db.chapterCqDataDao().insertStimulusCategory(ChapterCqStimulusCategoryLinksEntity("stim-category-picker", "cat-stimulus-old", 1))
+        daoArchive(categoryDao, "cat-stimulus-old")
+
+        assertFalse(store.setStimulusCategories("cc1", null, "q-category-picker", listOf("cat-question-old", "cat-question-not-linked")))
+        assertTrue(store.setStimulusCategories("cc1", null, "q-category-picker", listOf("cat-question-old", "cat-question-new")))
+        assertEquals(listOf("cat-question-old", "cat-question-new").sorted(), db.chapterCqDataDao().questionCategories("q-category-picker").map { it.categoryId }.sorted())
+
+        assertFalse(store.setStimulusCategories("cc1", "stim-category-picker", null, listOf("cat-stimulus-old", "cat-stimulus-not-linked")))
+        assertTrue(store.setStimulusCategories("cc1", "stim-category-picker", null, listOf("cat-stimulus-old", "cat-stimulus-new")))
+        assertEquals(listOf("cat-stimulus-old", "cat-stimulus-new").sorted(), db.chapterCqDataDao().stimulusCategoryIds("stim-category-picker").sorted())
+
+        // Public editor save has no archived-ID override; it cannot spoof the internal copy allowlist.
+        val newQuestionWithArchivedCategory = store.saveGroup(
+            "cc1",
+            QuestionGroupInput(
+                topicId = "cc1",
+                stimulusText = "",
+                subQuestions = listOf(SubQuestionInput(CqLabel.KA, "নতুন প্রশ্ন", "")),
+                categoriesByLabel = mapOf(CqLabel.KA to listOf("cat-question-not-linked")),
+            ),
+        )
+        assertTrue(newQuestionWithArchivedCategory is com.questionbank.app.domain.question.SaveResult.Failed)
+        val newStimulusWithArchivedCategory = store.saveGroup(
+            "cc1",
+            QuestionGroupInput(
+                topicId = "cc1",
+                stimulusText = "নতুন উদ্দীপক",
+                subQuestions = listOf(SubQuestionInput(CqLabel.KA, "আরেকটি প্রশ্ন", "")),
+                stimulusCategoryIds = listOf("cat-stimulus-not-linked"),
+            ),
+        )
+        assertTrue(newStimulusWithArchivedCategory is com.questionbank.app.domain.question.SaveResult.Failed)
+    }
+
+    private suspend fun daoArchive(categoryDao: com.questionbank.app.data.local.dao.CategoryDataDao, id: String) {
+        assertTrue(categoryDao.setChapterCategoryArchived(id, 1, 2) > 0)
+    }
+
+    @Test fun editingQuestionPreservesItsExistingArchivedCategoryLink() = runBlocking {
+        val dao = db.chapterCqDataDao()
+        db.categoryDataDao().insertChapterCategory(
+            ChapterCqQuestionCategoriesEntity("cat-archived-existing", "পুরোনো ক্যাটাগরি", "", "", "", 0, 1, 1, 1),
+        )
+        assertTrue(repository.saveQuestion(question("q-archived-edit", "cc1", null, "ক", 1)))
+        dao.insertCategoryLink(ChapterCqQuestionCategoryLinksEntity("q-archived-edit", "cat-archived-existing", 1))
+
+        val result = store.updateGroup(
+            "cc1",
+            GroupEditInput(
+                topicId = "cc1",
+                groupKey = "q-q-archived-edit",
+                stimulusText = "",
+                subQuestions = listOf(SubQuestionInput(CqLabel.KA, "সম্পাদিত প্রশ্ন", "")),
+            ),
+        )
+        assertTrue("Expected archived category to be retained during an unrelated edit, got $result", result is com.questionbank.app.domain.question.UpdateResult.Updated)
+        assertEquals(listOf("cat-archived-existing"), dao.questionCategories("q-archived-edit").map { it.categoryId })
+    }
+
     @Test fun deleteValidatesCompleteSelectionAndKeepsOtherChapterData() = runBlocking {
         val dao = db.chapterCqDataDao()
         dao.insertStimulus(ChapterCqStimuliEntity("stim1", "cc1", "উদ্দীপক ১", null, "", 1, 1))
@@ -133,6 +371,22 @@ class ChapterCqQuestionStoreTest {
     }
 
 
+    /** v0.2.128: group draft/image queries are chunked; a 1200-card selection must not hit the SQL variable limit. */
+    @Test fun deletingTwelveHundredSelectedGroupsSucceedsInOneCall() = runBlocking {
+        val keys = (1..1200).map { "bulk_q$it" }
+        keys.forEachIndexed { index, id ->
+            assertTrue(repository.saveQuestion(question(id, "cc1", null, "ক", index.toLong())))
+        }
+        db.sharedDataDao().putMetadata(AppMetadataEntity("draft:chapter_cq:editor:edit:q-bulk_q1", "{}", 2L))
+
+        assertTrue(store.deleteGroups("cc1", keys.map { "q-$it" }))
+
+        assertEquals(0L, db.useReaderConnection {
+            it.scalarLong("SELECT COUNT(*) FROM chapter_cq_questions WHERE question_id LIKE 'bulk\\_q%' ESCAPE '\\'")
+        })
+        assertEquals(null, db.sharedDataDao().metadata("draft:chapter_cq:editor:edit:q-bulk_q1"))
+    }
+
     @Test fun cascadeDeleteRejectsPartiallyStaleSubjectSelectionWithoutDeletingAnySubject() = runBlocking {
         val result = repository.deleteSubjectsWithContents(listOf("cs1", "missing-subject"))
         assertTrue(result is com.questionbank.app.domain.hierarchy.CascadeDeleteResult.Failed)
@@ -142,6 +396,66 @@ class ChapterCqQuestionStoreTest {
         assertEquals(1L, db.useReaderConnection {
             it.scalarLong("SELECT COUNT(*) FROM chapter_cq_chapters WHERE chapter_id='cc1'")
         })
+    }
+
+    @Test fun duplicatingChapterCardDoesNotDeleteUnrelatedNewEditorDraft() = runBlocking {
+        assertTrue(repository.saveQuestion(question("q-copy-source", "cc1", null, "ক", 1)))
+        val draftKey = "draft:chapter_cq:editor:new:cc1"
+        val draftJson = "{\"draft\":\"unfinished-editor-text\"}"
+        db.sharedDataDao().putMetadata(AppMetadataEntity(draftKey, draftJson, 12L))
+
+        val result = store.duplicateGroup("cc1", "q-q-copy-source")
+
+        assertTrue("Expected duplicate to save, got $result", result is com.questionbank.app.domain.question.SaveResult.Saved)
+        assertEquals(draftJson, db.sharedDataDao().metadata(draftKey))
+        assertEquals(2L, db.useReaderConnection {
+            it.scalarLong("SELECT COUNT(*) FROM chapter_cq_questions WHERE chapter_id='cc1'")
+        })
+    }
+
+    @Test fun copyingCardPreservesBoardThatWasArchivedAfterAssignment() = runBlocking {
+        db.sharedDataDao().insertBoard(BoardCatalogEntity("board-archive", "ARCHIVE01", "আর্কাইভ বোর্ড", "CUSTOM", 0, 0, 1, 1))
+        assertTrue(repository.saveQuestion(question("q-archived-board", "cc1", null, "ক", 1)))
+        db.chapterCqDataDao().insertQuestionBoard(ChapterCqQuestionBoardsEntity("qb-archived", "q-archived-board", "ARCHIVE01", 2024, 0))
+        assertEquals(1, db.sharedDataDao().setBoardArchived("board-archive", 1, 2))
+
+        val copied = store.copyGroupToContainer("cc1", "q-q-archived-board", "cc2")
+
+        assertTrue("Expected archived board link to be preserved on copy, got $copied", copied is com.questionbank.app.domain.question.SaveResult.Saved)
+        val copiedGroup = store.observeGroups("cc2").first().single()
+        assertEquals("ARCHIVE01", copiedGroup.subQuestions.single().boards.single().boardCode)
+    }
+
+    @Test fun editingCardCanKeepPreviouslyAssignedArchivedBoard() = runBlocking {
+        db.sharedDataDao().insertBoard(BoardCatalogEntity("board-edit-archive", "ARCHIVE02", "আর্কাইভ বোর্ড ২", "CUSTOM", 0, 0, 1, 1))
+        assertTrue(repository.saveQuestion(question("q-edit-archived", "cc1", null, "ক", 1)))
+        db.chapterCqDataDao().insertQuestionBoard(ChapterCqQuestionBoardsEntity("qb-edit-archived", "q-edit-archived", "ARCHIVE02", 2024, 0))
+        assertEquals(1, db.sharedDataDao().setBoardArchived("board-edit-archive", 1, 2))
+
+        val result = store.updateGroup(
+            "cc1",
+            GroupEditInput(
+                topicId = "cc1",
+                groupKey = "q-q-edit-archived",
+                stimulusText = "",
+                subQuestions = listOf(SubQuestionInput(CqLabel.KA, "পরিবর্তিত প্রশ্ন", "উত্তর")),
+                boards = BoardsInput(byLabel = mapOf(CqLabel.KA to listOf(BoardTag("ARCHIVE02", 2024)))),
+            ),
+        )
+
+        assertEquals(com.questionbank.app.domain.question.UpdateResult.Updated, result)
+        assertEquals("পরিবর্তিত প্রশ্ন", store.loadGroup("cc1", "q-q-edit-archived")!!.subQuestions.single().text)
+        assertEquals("ARCHIVE02", store.loadGroup("cc1", "q-q-edit-archived")!!.subQuestions.single().boards.single().boardCode)
+    }
+
+    @Test fun deletingSingleQuestionGroupRemovesIsolatedLegacyEditDraft() = runBlocking {
+        assertTrue(repository.saveQuestion(question("q-isolated-legacy", "cc1", null, "ক", 1)))
+        val draftKey = "draft:chapter_cq:editor:legacy:edit:q-isolated-legacy"
+        db.sharedDataDao().putMetadata(AppMetadataEntity(draftKey, "{\"draft\":true}", 12L))
+
+        assertTrue(store.deleteGroup("cc1", "q-q-isolated-legacy"))
+
+        assertEquals(null, db.sharedDataDao().metadata(draftKey))
     }
 
     @Test fun deletingSingleQuestionGroupRemovesLegacyWorkspaceEditDraft() = runBlocking {

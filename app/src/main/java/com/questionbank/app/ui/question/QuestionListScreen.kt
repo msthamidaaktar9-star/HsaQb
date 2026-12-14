@@ -17,6 +17,16 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import com.questionbank.app.ui.theme.LocalQuestionBodyTextSize
+import com.questionbank.app.ui.theme.QuestionCardPalette
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,7 +64,9 @@ import com.questionbank.app.domain.question.BoardItem
 import com.questionbank.app.domain.question.CardSortRules
 import com.questionbank.app.domain.question.SavedGroup
 import com.questionbank.app.domain.question.QuestionGroupKey
+import com.questionbank.app.domain.concept.ConceptBadge
 import com.questionbank.app.domain.cq.CqCategory
+import com.questionbank.app.domain.cq.CqScopeSpec
 import com.questionbank.app.domain.cq.CqQuestionTypeOption
 import com.questionbank.app.ui.components.AppHeader
 import com.questionbank.app.ui.components.Breadcrumb
@@ -100,7 +112,19 @@ fun QuestionListScreen(
     onGroupsChanged: () -> Unit = {},
     /** The copy / cut clipboard (null = the menu options stay grey). */
     clipboard: CardClipboard? = null,
+    /** Which CQ container this list shows. Default = Type CQ (today's behaviour). Chapter CQ passes CqScopeSpec.CHAPTER (plan P2b). */
+    scopeSpec: CqScopeSpec = CqScopeSpec.TYPE,
+    /** Step C2: opens the concept window of a card. Null = no concept button on the cards. */
+    onConcept: ((SavedGroup) -> Unit)? = null,
+    /** Step C4-খ: opens the all-concepts page of this topic / chapter (the menu option stays grey while null). */
+    onAllConcepts: (() -> Unit)? = null,
+    /** The card to scroll to when the list opens (from a concept page); [onFocusHandled] is called once it was scrolled to, or is not in the list. */
+    focusKey: String? = null,
+    onFocusHandled: () -> Unit = {},
 ) {
+    val actions = scopeSpec.enabledMenuActions
+    val profile = viewModel.profile
+    val imageScope = scopeSpec.imageScope
     val groups by viewModel.groups.collectAsStateWithLifecycle()
     // Measures screen entry to the first database-backed card snapshot (not later refreshes).
     val listOpenStartedNanos = remember(viewModel) { QbPerf.nowNanos() }
@@ -114,9 +138,10 @@ fun QuestionListScreen(
             firstListSnapshotLogged = true
         }
     }
-    val topicPath by viewModel.topicPath.collectAsStateWithLifecycle()
+    val crumbs by viewModel.crumbs.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val boardCatalog by viewModel.boardCatalog.collectAsStateWithLifecycle()
+    val conceptBadges by viewModel.conceptBadges.collectAsStateWithLifecycle()
     val categoryCatalog by viewModel.categoryCatalog.collectAsStateWithLifecycle()
     val questionTypeCatalog by viewModel.questionTypeCatalog.collectAsStateWithLifecycle()
     val neutralCategories = remember(categoryCatalog) {
@@ -167,10 +192,21 @@ fun QuestionListScreen(
 
     val typeOrder = neutralQuestionTypes.map { it.id }
     // Sort only the list actually being displayed. The former normal-list and visible-list paths sorted the same cards twice.
-    val visibleGroups = remember(showSearch, searchState, groups, sort, typeOrder) {
-        CardSortRules.sort(if (showSearch) (searchState as? SearchUiState.Results)?.groups.orEmpty() else groups.orEmpty(), sort, typeOrder)
+    // K3 (Chapter): the ViewModel searches and sorts on a background thread; the Type list keeps sorting here, as before.
+    // Only a profile with backgroundListWork subscribes to the ViewModel's sorted flow; for Type nothing is collected, so no extra work starts.
+    val backgroundVisibleFlow = remember(viewModel, profile.backgroundListWork) {
+        if (profile.backgroundListWork) viewModel.visibleGroups
+        else kotlinx.coroutines.flow.MutableStateFlow<List<SavedGroup>>(emptyList())
     }
-    val sortedGroups: List<SavedGroup>? = if (groups == null && !showSearch) null else visibleGroups
+    val backgroundVisible by backgroundVisibleFlow.collectAsStateWithLifecycle()
+    val inCompositionVisible = remember(showSearch, searchState, groups, sort, typeOrder, profile.backgroundListWork) {
+        if (profile.backgroundListWork) emptyList()
+        else CardSortRules.sort(if (showSearch) (searchState as? SearchUiState.Results)?.groups.orEmpty() else groups.orEmpty(), sort, typeOrder)
+    }
+    val visibleGroups = if (profile.backgroundListWork) backgroundVisible else inCompositionVisible
+    // While the background sort of a non-empty list has not produced its first result, show the spinner instead of "no questions".
+    val sortPending = profile.backgroundListWork && !showSearch && visibleGroups.isEmpty() && groups.orEmpty().isNotEmpty()
+    val sortedGroups: List<SavedGroup>? = if ((groups == null && !showSearch) || sortPending) null else visibleGroups
     // "সব নির্বাচন করুন" works on the cards shown now (the search / filter result, or the whole list).
     val shownKeys = remember(visibleGroups) { visibleGroups.mapNotNull { QuestionGroupKey.of(it) } }
     val allShownSelected = shownKeys.isNotEmpty() && shownKeys.all { it in selectedKeys }
@@ -179,8 +215,20 @@ fun QuestionListScreen(
         groups.orEmpty().mapNotNull { QuestionGroupKey.of(it) }.filter { it in selectedKeys }
     }
     val clip by (clipboard?.content ?: remember { kotlinx.coroutines.flow.MutableStateFlow<CardClipboard.Content?>(null) }).collectAsStateWithLifecycle()
-    val topicIdHere = topicPath?.topic?.id
+    val topicIdHere = crumbs?.lastOrNull()?.id
     var confirmDeleteSelected by rememberSaveable { mutableStateOf(false) }
+    // K2 (Chapter): when this list changes, clipboard entries of this very container whose card no longer exists are dropped.
+    LaunchedEffect(groups, clip, topicIdHere) {
+        if (!profile.keepClipboardInSync || clipboard == null) return@LaunchedEffect
+        val loaded = groups ?: return@LaunchedEffect
+        val content = clip ?: return@LaunchedEffect
+        val here = topicIdHere ?: return@LaunchedEffect
+        val liveKeys = loaded.mapNotNull { QuestionGroupKey.of(it) }.toSet()
+        val retained = content.entries.filter { it.scope != scopeSpec.scopeId || it.containerId != here || it.groupKey in liveKeys }
+        if (retained.size != content.entries.size) {
+            if (retained.isEmpty()) clipboard.clear() else clipboard.put(retained, cut = content.cut)
+        }
+    }
     Scaffold(
         topBar = {
             if (searchOpen) {
@@ -203,7 +251,7 @@ fun QuestionListScreen(
                         ) { SearchGlyph() }
                         TypeCqHeaderMenu(
                             selectedCount = selectedTotal,
-                            onCreateFromFolder = onCreateFromFolder,
+                            onCreateFromFolder = if ("folder_import" in actions) onCreateFromFolder else null,
                             onSelectAll = if (shownKeys.isEmpty()) null else {
                                 { onSelectionChange(shownKeys, !allShownSelected) }
                             },
@@ -211,22 +259,23 @@ fun QuestionListScreen(
                             onDeleteSelected = if (selectedHereKeys.isEmpty()) null else {
                                 { confirmDeleteSelected = true }
                             },
-                            onCopySelected = if (clipboard == null || topicIdHere == null || selectedHereKeys.isEmpty()) null else {
+                            onCopySelected = if ("copy" !in actions || clipboard == null || topicIdHere == null || selectedHereKeys.isEmpty()) null else {
                                 {
-                                    clipboard.put(selectedHereKeys.map { CardClipboard.Entry(topicIdHere, it) }, cut = false)
-                                    viewModel.showMessage("${selectedHereKeys.size.toBengali()} টি কার্ড কপি হয়েছে। অন্য টপিকে গিয়ে পেস্ট করুন।")
+                                    clipboard.put(selectedHereKeys.map { CardClipboard.Entry(scopeSpec.scopeId, topicIdHere, it) }, cut = false)
+                                    viewModel.showMessage("${selectedHereKeys.size.toBengali()} টি কার্ড কপি হয়েছে। অন্য ${profile.containerLocative} গিয়ে পেস্ট করুন।")
                                 }
                             },
-                            onCutSelected = if (clipboard == null || topicIdHere == null || selectedHereKeys.isEmpty()) null else {
+                            onCutSelected = if ("cut" !in actions || clipboard == null || topicIdHere == null || selectedHereKeys.isEmpty()) null else {
                                 {
-                                    clipboard.put(selectedHereKeys.map { CardClipboard.Entry(topicIdHere, it) }, cut = true)
-                                    viewModel.showMessage("${selectedHereKeys.size.toBengali()} টি কার্ড কাট হয়েছে। অন্য টপিকে গিয়ে পেস্ট করুন।")
+                                    clipboard.put(selectedHereKeys.map { CardClipboard.Entry(scopeSpec.scopeId, topicIdHere, it) }, cut = true)
+                                    viewModel.showMessage("${selectedHereKeys.size.toBengali()} টি কার্ড কাট হয়েছে। অন্য ${profile.containerLocative} গিয়ে পেস্ট করুন।")
                                 }
                             },
-                            onPaste = clip?.let { c ->
+                            onPaste = if ("paste" !in actions) null else clip?.let { c ->
                                 { viewModel.pasteCards(c) { clear -> if (clear) clipboard?.clear() } }
                             },
                             pasteCount = clip?.entries?.size ?: 0,
+                            onAllConcepts = if ("concepts" in actions) onAllConcepts else null,
                         )
                     },
                 )
@@ -245,9 +294,9 @@ fun QuestionListScreen(
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             Column(Modifier.fillMaxSize()) {
-                topicPath?.let { path ->
+                crumbs?.takeIf { it.isNotEmpty() }?.let { path ->
                     Breadcrumb(
-                        crumbs = listOf(path.subject.name, path.chapter.name, path.topic.name),
+                        crumbs = path.map { it.label },
                         onCrumbClick = onCrumbClick,
                         verticalPadding = 1.dp,
                         itemVerticalPadding = 0.dp,
@@ -267,15 +316,20 @@ fun QuestionListScreen(
                     )
                 }
                 val toggleSelection: (String) -> Unit = onToggleSelected
+                val copyAction: ((SavedGroup) -> Unit)? = if ("duplicate" in actions) onCopy else null
                 val saveCategories: (SavedGroup, List<String>, (Boolean) -> Unit) -> Unit = { group, ids, result ->
                     viewModel.setStimulusCategories(group, ids, result)
                 }
                 if (showSearch) SearchBody(
-                    searchState, boardCatalog, neutralCategories, onEdit, onDelete, onCopy,
-                    selectedKeys, toggleSelection, visibleGroups, imagePipeline, saveCategories,
+                    searchState, boardCatalog, neutralCategories, onEdit, onDelete, copyAction,
+                    selectedKeys, toggleSelection, visibleGroups, imagePipeline, saveCategories, imageScope,
+                    conceptBadges = conceptBadges, onConcept = onConcept,
                 ) else ListBody(
-                    sortedGroups, boardCatalog, neutralCategories, onEdit, onDelete, onCopy,
-                    selectedKeys, toggleSelection, imagePipeline, saveCategories,
+                    sortedGroups, boardCatalog, neutralCategories, onEdit, onDelete, copyAction,
+                    selectedKeys, toggleSelection, imagePipeline, saveCategories, imageScope,
+                    emptyText = "এই ${profile.containerLocative} এখনো কোনো প্রশ্ন নেই।",
+                    conceptBadges = conceptBadges, onConcept = onConcept,
+                    focusKey = focusKey, onFocusHandled = onFocusHandled,
                 )
             }
         }
@@ -288,7 +342,7 @@ fun QuestionListScreen(
             AlertDialog(
                 onDismissRequest = { confirmDeleteSelected = false },
                 title = { Text("নির্বাচিত কার্ড ডিলিট") },
-                text = { Text("এই টপিকের নির্বাচিত $count টি প্রশ্ন কার্ড (উদ্দীপক ও সব উপ-প্রশ্নসহ) মুছে ফেলা হবে। এটি ফেরানো যাবে না।") },
+                text = { Text("এই ${profile.genitive} নির্বাচিত $count টি প্রশ্ন কার্ড (উদ্দীপক ও সব উপ-প্রশ্নসহ) মুছে ফেলা হবে। এটি ফেরানো যাবে না।") },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmDeleteSelected = false
@@ -321,13 +375,22 @@ private fun ListBody(
     onCopy: ((SavedGroup) -> Unit)?, selectedKeys: Set<String>, onToggle: (String) -> Unit,
     imagePipeline: ImagePipeline,
     onSetCategories: (SavedGroup, List<String>, (Boolean) -> Unit) -> Unit,
+    imageScope: ImageScope,
+    emptyText: String,
+    conceptBadges: Map<String, ConceptBadge>,
+    onConcept: ((SavedGroup) -> Unit)?,
+    focusKey: String? = null,
+    onFocusHandled: () -> Unit = {},
 ) {
     when {
         current == null -> Box(Modifier.fillMaxSize()) { CircularProgressIndicator(modifier = Modifier.align(Alignment.Center)) }
         current.isEmpty() -> Box(Modifier.fillMaxSize()) {
-            Text("এই টপিকে এখনো কোনো প্রশ্ন নেই।", modifier = Modifier.align(Alignment.Center).padding(24.dp), style = MaterialTheme.typography.bodyLarge)
+            Text(emptyText, modifier = Modifier.align(Alignment.Center).padding(24.dp), style = MaterialTheme.typography.bodyLarge)
         }
-        else -> CqCardList(current, boards, categories, onEdit, onDelete, onCopy, selectedKeys, onToggle, imagePipeline, onSetCategories)
+        else -> CqCardList(
+            current, boards, categories, onEdit, onDelete, onCopy, selectedKeys, onToggle, imagePipeline, onSetCategories, imageScope,
+            conceptBadges = conceptBadges, onConcept = onConcept, focusKey = focusKey, onFocusHandled = onFocusHandled,
+        )
     }
 }
 
@@ -335,18 +398,27 @@ private fun ListBody(
 private fun SearchBody(
     state: SearchUiState, boards: List<BoardItem>, categories: List<CqCategory>,
     onEdit: (SavedGroup) -> Unit, onDelete: (SavedGroup) -> Unit,
-    onCopy: (SavedGroup) -> Unit, selectedKeys: Set<String>, onToggle: (String) -> Unit, visibleResults: List<SavedGroup>,
+    onCopy: ((SavedGroup) -> Unit)?, selectedKeys: Set<String>, onToggle: (String) -> Unit, visibleResults: List<SavedGroup>,
     imagePipeline: ImagePipeline,
     onSetCategories: (SavedGroup, List<String>, (Boolean) -> Unit) -> Unit,
+    imageScope: ImageScope,
+    conceptBadges: Map<String, ConceptBadge>,
+    onConcept: ((SavedGroup) -> Unit)?,
 ) {
     when (state) {
         SearchUiState.Idle -> Unit
         SearchUiState.NoTerms -> Message("খোঁজার জন্য অক্ষর বা সংখ্যা লিখুন।")
         is SearchUiState.Failed -> Message("খোঁজা যায়নি। আবার চেষ্টা করুন।", isError = true)
         is SearchUiState.Results -> if (visibleResults.isEmpty()) Message("কোনো প্রশ্ন পাওয়া যায়নি.") else
-            CqCardList(visibleResults, boards, categories, onEdit, onDelete, onCopy, selectedKeys, onToggle, imagePipeline, onSetCategories)
+            CqCardList(visibleResults, boards, categories, onEdit, onDelete, onCopy, selectedKeys, onToggle, imagePipeline, onSetCategories, imageScope, conceptBadges = conceptBadges, onConcept = onConcept)
     }
 }
+
+/** How many cards below the last visible one get their formulas drawn in advance. */
+private const val FORMULA_PREFETCH_AHEAD = 5
+
+/** The list must be still this long before the background drawing starts. */
+private const val FORMULA_PREFETCH_IDLE_MS = 400L
 
 @Composable
 internal fun CqCardList(
@@ -355,13 +427,59 @@ internal fun CqCardList(
     onCopy: ((SavedGroup) -> Unit)?, selectedKeys: Set<String>, onToggle: (String) -> Unit,
     imagePipeline: ImagePipeline,
     onSetCategories: (SavedGroup, List<String>, (Boolean) -> Unit) -> Unit,
-    imageScope: ImageScope = ImageScope.TYPE_CQ,
+    imageScope: ImageScope,
     onDetail: ((SavedGroup) -> Unit)? = null,
+    conceptBadges: Map<String, ConceptBadge> = emptyMap(),
+    onConcept: ((SavedGroup) -> Unit)? = null,
+    focusKey: String? = null,
+    onFocusHandled: () -> Unit = {},
 ) {
     val pageSize = 40
     var shown by rememberSaveable { mutableStateOf(pageSize) }
-    val page = groups.take(shown)
+    val page = remember(groups, shown) { groups.take(shown) }
+    val listState = rememberLazyListState()
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val dark = LocalDarkTheme.current
+    val bodySizeSp = LocalQuestionBodyTextSize.current.toFloat()
+    val formulaColor = (if (dark) QuestionCardPalette.DarkBoardText else QuestionCardPalette.LightBoardText).toArgb()
+    // While the list is still, draw the formulas of the next cards in the background, so they are ready before the card is scrolled to.
+    LaunchedEffect(page, listState, formulaColor, bodySizeSp, density.density, density.fontScale) {
+        snapshotFlow { (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) + 1 }
+            .collectLatest { next ->
+                // start only after the list has been still for a moment (a short pause between two swipes is not "still")
+                while (true) {
+                    snapshotFlow { listState.isScrollInProgress }.first { !it }
+                    delay(FORMULA_PREFETCH_IDLE_MS)
+                    if (!listState.isScrollInProgress) break
+                }
+                val texts = ArrayList<String>()
+                for (i in next until minOf(next + FORMULA_PREFETCH_AHEAD, page.size)) {
+                    val group = page[i]
+                    texts += group.stimulusText
+                    group.subQuestions.forEach { texts += it.text }
+                }
+                prefetchFormulas(context, texts, bodySizeSp, formulaColor, density.density, density.fontScale) { listState.isScrollInProgress }
+            }
+    }
+    // A concept page asked for one card: show enough cards to hold it, scroll to it once, then say it was handled. A card that is
+    // not in this list (filtered out, deleted) is simply dropped from the request.
+    LaunchedEffect(focusKey, groups, page.size) {
+        val wanted = focusKey ?: return@LaunchedEffect
+        val index = groups.indexOfFirst { (QuestionGroupKey.of(it) ?: it.subQuestions.first().id) == wanted }
+        when {
+            index < 0 -> onFocusHandled()
+            index >= page.size -> {
+                shown = index + 1
+            }
+            else -> {
+                listState.scrollToItem(index)
+                onFocusHandled()
+            }
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().testTag("question_list"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -385,6 +503,8 @@ internal fun CqCardList(
                 onDelete = onDelete?.let { action -> { action(group) } },
                 onCopy = onCopy?.let { action -> { action(group) } },
                 onDetail = onDetail?.let { action -> { action(group) } },
+                conceptBadge = conceptBadges[key],
+                onConcept = onConcept?.let { action -> { action(group) } },
             )
         }
         if (shown < groups.size) item(key = "load-more", contentType = "load-more") {

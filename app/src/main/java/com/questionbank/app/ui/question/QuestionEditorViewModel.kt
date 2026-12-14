@@ -52,7 +52,7 @@ import kotlinx.coroutines.delay
 class ImportEditSession(val initial: DraftText, val onConfirm: (DraftText) -> Unit)
 
 /** Draft state shown under the title. */
-enum class DraftStatus { NONE, WAITING, SAVED }
+enum class DraftStatus { NONE, WAITING, SAVED, FAILED }
 
 /**
  * Editor state lives in Compose snapshot state (not a Flow) so typing never races with the keyboard.
@@ -74,7 +74,7 @@ class QuestionEditorViewModel(
     private val duplicateChecker: suspend (String) -> Boolean = { false },
     private val editorDraftRepository: EditorDraftRepository? = null,
     defaultEditorMode: EditorMode = EditorMode.MINIMUM,
-    private val addCategoryAction: suspend (String) -> Boolean = { false },
+    private val addCategoryAction: suspend (String, String) -> Boolean = { _, _ -> false },
     private val importEdit: ImportEditSession? = null,
     private val scopeSpec: CqScopeSpec = CqScopeSpec.TYPE,
     private val editorHierarchyIds: List<String> = listOf(topicId),
@@ -125,8 +125,14 @@ class QuestionEditorViewModel(
             loaded = true
         } else startWriter()
         if (importEdit == null) viewModelScope.launch {
-            val canonical = runCatching { editorDraftRepository?.load(scopeSpec.draftOwnerType, canonicalDraftOwnerId)?.let(EditorSessionDraftCodec::decode) }
-                .getOrNull()?.takeIf { it.scope == scopeSpec.editorScope && it.ownerId == canonicalDraftOwnerId }
+            val loadedCanonical = try {
+                editorDraftRepository?.load(scopeSpec.draftOwnerType, canonicalDraftOwnerId)?.let(EditorSessionDraftCodec::decode)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            val canonical = loadedCanonical?.takeIf { it.scope == scopeSpec.editorScope && it.ownerId == canonicalDraftOwnerId }
             canonicalDraftTemplate = canonical
             val stored = canonical?.let(TypeCqDraftAdapter::toLegacy) ?: repository.loadDraft(topicId)
             if (stored != null && (!stored.isBlank || canonical != null)) {
@@ -148,25 +154,57 @@ class QuestionEditorViewModel(
         pending = queue
         writer = draftScope.launch {
             for (text in queue) {
-                repository.saveDraft(topicId, text)
-                val previous = canonicalDraftTemplate
-                val canonical = TypeCqDraftAdapter.fromLegacy(
-                    ownerId = canonicalDraftOwnerId,
-                    draft = text,
-                    mode = if (editorMode == EditorMode.FULL) CanonicalEditorMode.FULL else CanonicalEditorMode.MINIMUM,
-                    previous = previous,
-                    scope = scopeSpec.editorScope,
-                    parentId = topicId,
-                    hierarchyIds = editorHierarchyIds,
-                )
-                canonicalDraftTemplate = canonical
+                var legacyPersisted = false
+                var canonicalPersisted = false
                 try {
-                    if (text.isBlank && canonical.questionBlocks.all { it.categoryIds.isEmpty() && it.solutionParts.isEmpty() } && canonical.stimulus.images.isEmpty()) editorDraftRepository?.discard(scopeSpec.draftOwnerType, canonicalDraftOwnerId)
-                    else editorDraftRepository?.save(scopeSpec.draftOwnerType, canonicalDraftOwnerId, EditorSessionDraftCodec.encode(canonical))
-                } catch (_: Exception) { /* legacy draft remains recoverable */ }
-                if (text == draft) draftStatus = if (text.isBlank) DraftStatus.NONE else DraftStatus.SAVED
+                    repository.saveDraft(topicId, text)
+                    legacyPersisted = true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Continue: Chapter CQ intentionally has no legacy DraftText store.
+                }
+                try {
+                    val canonical = TypeCqDraftAdapter.fromLegacy(
+                        ownerId = canonicalDraftOwnerId,
+                        draft = text,
+                        mode = if (editorMode == EditorMode.FULL) CanonicalEditorMode.FULL else CanonicalEditorMode.MINIMUM,
+                        previous = canonicalDraftTemplate,
+                        scope = scopeSpec.editorScope,
+                        parentId = topicId,
+                        hierarchyIds = editorHierarchyIds,
+                    )
+                    if (editorDraftRepository != null) {
+                        if (text.isBlank && canonical.questionBlocks.all { it.categoryIds.isEmpty() && it.solutionParts.isEmpty() } && canonical.stimulus.images.isEmpty()) {
+                            editorDraftRepository.discard(scopeSpec.draftOwnerType, canonicalDraftOwnerId)
+                        } else {
+                            editorDraftRepository.save(scopeSpec.draftOwnerType, canonicalDraftOwnerId, EditorSessionDraftCodec.encode(canonical))
+                        }
+                        canonicalPersisted = true
+                        canonicalDraftTemplate = canonical
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Do not report SAVED when the only Chapter CQ persistence path failed.
+                }
+                val persisted = if (scopeSpec.scopeId == CqScopeSpec.CHAPTER.scopeId) canonicalPersisted else legacyPersisted || canonicalPersisted
+                if (text == draft) {
+                    draftStatus = when {
+                        !persisted -> DraftStatus.FAILED
+                        text.isBlank -> DraftStatus.NONE
+                        else -> DraftStatus.SAVED
+                    }
+                }
             }
         }
+    }
+
+    /** Retry the most recent canonical/legacy draft write after a visible persistence failure. */
+    fun retryDraftSave() {
+        if (saving || !loaded || importEdit != null) return
+        draftStatus = DraftStatus.WAITING
+        pending.trySend(draft)
     }
 
     fun setStimulus(value: String) = change(draft.copy(stimulus = value), "stimulus")
@@ -204,8 +242,16 @@ class QuestionEditorViewModel(
         rows[index] = next
         change(draft.copy(categoryIdsByLabel = rows), "category-$index")
     }
-    suspend fun addCategory(name: String): Boolean =
-        if (saving || name.isBlank()) false else runCatching { addCategoryAction(name.trim()) }.getOrDefault(false)
+    suspend fun addCategory(name: String, color: String = ""): Boolean {
+        if (saving || name.isBlank()) return false
+        return try {
+            addCategoryAction(name.trim(), color)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
     fun setMarks(index: Int, value: Double) = change(draft.copy(marks = draft.marks.toMutableList().also { it[index] = value }), "marks-$index")
     private fun syncDraftSolutionParts(source: DraftText, index: Int, nextTexts: List<String>): DraftText {
         val labels = CqLabel.entries
@@ -496,10 +542,9 @@ class QuestionEditorViewModel(
                 // Nothing was stored: keep every typed character and write the draft again right now.
                 result = outcome
                 startWriter()
-                withContext(NonCancellable) { repository.saveDraft(topicId, snapshot) }
-                // Also refresh the canonical copy: restore prefers it, and the cancelled writer may have left an older one.
+                // Re-queue through the same writer so failure is reflected in DraftStatus instead of claiming SAVED.
                 pending.trySend(snapshot)
-                draftStatus = DraftStatus.SAVED
+                draftStatus = DraftStatus.WAITING
                 saving = false
             }
         }

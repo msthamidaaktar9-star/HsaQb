@@ -30,6 +30,7 @@ import com.questionbank.app.domain.cq.CqScopeSpec
 import com.questionbank.app.domain.repository.EditorDraftRepository
 import com.questionbank.app.domain.question.UpdateResult
 import com.questionbank.app.data.local.entity.TypeCqQuestionCategoriesEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -100,7 +101,7 @@ class QuestionEditViewModel(
     private val editorDraftRepository: EditorDraftRepository? = null,
     categoriesFlow: Flow<List<TypeCqQuestionCategoriesEntity>> = flowOf(emptyList()),
     defaultEditorMode: EditorMode = EditorMode.MINIMUM,
-    private val addCategoryAction: suspend (String) -> Boolean = { false },
+    private val addCategoryAction: suspend (String, String) -> Boolean = { _, _ -> false },
     private val scopeSpec: CqScopeSpec = CqScopeSpec.TYPE,
     private val editorHierarchyIds: List<String> = listOf(topicId),
 ) : ViewModel() {
@@ -177,8 +178,16 @@ class QuestionEditViewModel(
             val group = repository.loadGroup(topicId, groupKey)
             if (group == null) {
                 // The card is gone: an old draft for it can never be used again.
-                repository.discardEditDraft(groupKey)
-                runCatching { editorDraftRepository?.discard(scopeSpec.draftOwnerType, canonicalDraftOwnerId) }
+                try {
+                    repository.discardEditDraft(groupKey)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { }
+                try {
+                    editorDraftRepository?.discard(scopeSpec.draftOwnerType, canonicalDraftOwnerId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { }
                 load = EditLoad.MISSING
             } else {
                 val t = MutableList(4) { "" }
@@ -229,8 +238,14 @@ class QuestionEditViewModel(
 
     /** Puts a saved edit draft on top of the stored text. Only the blocks this screen can edit are taken from it. */
     private suspend fun restoreDraft(group: SavedGroup) {
-        val canonical = runCatching { editorDraftRepository?.load(scopeSpec.draftOwnerType, canonicalDraftOwnerId)?.let(EditorSessionDraftCodec::decode) }
-            .getOrNull()?.takeIf { it.scope == scopeSpec.editorScope && it.ownerId == canonicalDraftOwnerId }
+        val loadedCanonical = try {
+            editorDraftRepository?.load(scopeSpec.draftOwnerType, canonicalDraftOwnerId)?.let(EditorSessionDraftCodec::decode)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val canonical = loadedCanonical?.takeIf { it.scope == scopeSpec.editorScope && it.ownerId == canonicalDraftOwnerId }
         canonicalDraftTemplate = canonical
         val stored = canonical?.let(TypeCqDraftAdapter::toLegacy) ?: repository.loadEditDraft(groupKey) ?: return
         if (canonical != null) editorMode = if (canonical.mode == CanonicalEditorMode.FULL) EditorMode.FULL else EditorMode.MINIMUM
@@ -276,9 +291,24 @@ class QuestionEditViewModel(
             draftStatus = DraftStatus.SAVED
         } else {
             // The draft says the same as the stored question (for example the same text was typed back): nothing to keep.
-            repository.discardEditDraft(groupKey)
-            runCatching { editorDraftRepository?.discard(scopeSpec.draftOwnerType, canonicalDraftOwnerId) }
+            var discarded = true
+            try {
+                repository.discardEditDraft(groupKey)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                discarded = false
+            }
+            try {
+                editorDraftRepository?.discard(scopeSpec.draftOwnerType, canonicalDraftOwnerId)
+                if (scopeSpec.scopeId == CqScopeSpec.CHAPTER.scopeId && editorDraftRepository == null) discarded = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                discarded = false
+            }
             canonicalDraftTemplate = null
+            draftStatus = if (discarded) DraftStatus.NONE else DraftStatus.FAILED
         }
     }
 
@@ -288,18 +318,48 @@ class QuestionEditViewModel(
         writer = draftScope.launch {
             for (op in queue) {
                 val snapshot = op.snapshot
+                var legacyPersisted = false
+                var canonicalPersisted = false
                 if (snapshot == null) {
-                    repository.discardEditDraft(groupKey)
-                    try { editorDraftRepository?.discard(scopeSpec.draftOwnerType, canonicalDraftOwnerId) } catch (_: Exception) { }
+                    try {
+                        repository.discardEditDraft(groupKey)
+                        legacyPersisted = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) { }
+                    try {
+                        editorDraftRepository?.discard(scopeSpec.draftOwnerType, canonicalDraftOwnerId)
+                        canonicalPersisted = editorDraftRepository != null
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) { }
                 } else {
-                    repository.saveEditDraft(groupKey, snapshot.text)
-                    val prior = canonicalDraftTemplate
-                    val ids = original?.subQuestions?.sortedBy { it.label?.sortOrder ?: Int.MAX_VALUE }?.map { it.id }.orEmpty()
-                    val canonical = canonicalDraft(snapshot, prior, ids)
-                    canonicalDraftTemplate = canonical
-                    try { editorDraftRepository?.save(scopeSpec.draftOwnerType, canonicalDraftOwnerId, EditorSessionDraftCodec.encode(canonical)) } catch (_: Exception) { }
+                    try {
+                        repository.saveEditDraft(groupKey, snapshot.text)
+                        legacyPersisted = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) { }
+                    try {
+                        val ids = original?.subQuestions?.sortedBy { it.label?.sortOrder ?: Int.MAX_VALUE }?.map { it.id }.orEmpty()
+                        val canonical = canonicalDraft(snapshot, canonicalDraftTemplate, ids)
+                        if (editorDraftRepository != null) {
+                            editorDraftRepository.save(scopeSpec.draftOwnerType, canonicalDraftOwnerId, EditorSessionDraftCodec.encode(canonical))
+                            canonicalDraftTemplate = canonical
+                            canonicalPersisted = true
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) { }
                 }
-                if (snapshot == currentDraft()) draftStatus = if (snapshot == null) DraftStatus.NONE else DraftStatus.SAVED
+                if (snapshot == currentDraft()) {
+                    val persisted = if (scopeSpec.scopeId == CqScopeSpec.CHAPTER.scopeId) canonicalPersisted else legacyPersisted || canonicalPersisted
+                    draftStatus = when {
+                        !persisted -> DraftStatus.FAILED
+                        snapshot == null -> DraftStatus.NONE
+                        else -> DraftStatus.SAVED
+                    }
+                }
             }
         }
     }
@@ -564,8 +624,16 @@ class QuestionEditViewModel(
         queueDraft()
     }
 
-    suspend fun addCategory(name: String): Boolean =
-        if (saving || finished || name.isBlank()) false else runCatching { addCategoryAction(name.trim()) }.getOrDefault(false)
+    suspend fun addCategory(name: String, color: String = ""): Boolean {
+        if (saving || finished || name.isBlank()) return false
+        return try {
+            addCategoryAction(name.trim(), color)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun deleteQuestion(label: CqLabel) {
         ActivityLog.action("EDIT", "deleteQuestion pressed", "label=${label.letter} saving=$saving finished=$finished")
@@ -675,6 +743,15 @@ class QuestionEditViewModel(
 
     suspend fun addBoard(code: String, name: String): AddBoardResult = repository.addCustomBoard(code, name)
 
+    /** Retry the latest complete edit snapshot after a visible draft-write failure. */
+    fun retryDraftSave() {
+        if (saving || finished) return
+        // A null snapshot is also meaningful: it retries clearing a stale draft after reverting to the saved values.
+        val snapshot = currentDraft()
+        draftStatus = DraftStatus.WAITING
+        pending.trySend(EditDraftOp(snapshot))
+    }
+
     fun save(onSaved: () -> Unit) {
         if (saving || finished || load != EditLoad.READY) return
         saving = true
@@ -712,17 +789,8 @@ class QuestionEditViewModel(
                 // Nothing was stored: keep every typed character and write the draft again right now.
                 startWriter()
                 if (outcome != UpdateResult.NoChange && outcome != UpdateResult.GroupMissing) {
-                    withContext(NonCancellable) {
-                        repository.saveEditDraft(groupKey, snapshot.text)
-                        val canonical = canonicalDraft(
-                            snapshot,
-                            canonicalDraftTemplate,
-                            original?.subQuestions?.map { it.id }.orEmpty(),
-                        )
-                        canonicalDraftTemplate = canonical
-                        try { editorDraftRepository?.save(scopeSpec.draftOwnerType, canonicalDraftOwnerId, EditorSessionDraftCodec.encode(canonical)) } catch (_: Exception) { }
-                    }
-                    draftStatus = DraftStatus.SAVED
+                    pending.trySend(EditDraftOp(snapshot))
+                    draftStatus = DraftStatus.WAITING
                 }
                 saving = false
             }
@@ -739,7 +807,11 @@ class QuestionEditViewModel(
             writer?.cancelAndJoin()
             withContext(NonCancellable) {
                 repository.discardEditDraft(groupKey)
-                try { editorDraftRepository?.discard(scopeSpec.draftOwnerType, canonicalDraftOwnerId) } catch (_: Exception) { }
+                try {
+                    editorDraftRepository?.discard(scopeSpec.draftOwnerType, canonicalDraftOwnerId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { }
             }
             canonicalDraftTemplate = null
             draftStatus = DraftStatus.NONE

@@ -21,6 +21,16 @@ private const val CHAPTER_CQ_SQL_ID_CHUNK_SIZE = 400
 private fun chapterCqSqlIdChunks(ids: List<String>): List<List<String>> =
     ids.distinct().chunked(CHAPTER_CQ_SQL_ID_CHUNK_SIZE)
 
+/**
+ * Room expands a list parameter once per occurrence in the SQL text. The group draft queries repeat :stimulusIds
+ * up to 7 times, :singleQuestionIds 4 times and :chapterId 11 times, so they use a much smaller chunk:
+ * 11 + 7*100 = 711 variables, below the classic 999 limit.
+ */
+private const val CHAPTER_CQ_GROUP_DRAFT_CHUNK_SIZE = 100
+
+/** A subject chunk repeats :ids up to 13 times in deleteDraftsInSubjects: 13*50 = 650 variables. */
+internal const val CHAPTER_CQ_SUBJECT_CASCADE_CHUNK_SIZE = 50
+
 data class ChapterCqQuestionCardDb(
     @ColumnInfo(name = "question_id") val questionId: String,
     @ColumnInfo(name = "stimulus_id") val stimulusId: String?,
@@ -74,7 +84,11 @@ data class ChapterCqQuestionWriteBundle(
 )
 
 /** Counts and image ids captured inside the Chapter_CQ subject-cascade transaction. */
-data class ChapterCqCascadeDeleted(val counts: DeleteCounts, val imageIds: List<String>)
+data class ChapterCqCascadeDeleted(
+    val counts: DeleteCounts,
+    val imageIds: List<String>,
+    val deletedChapterIds: List<String> = emptyList(),
+)
 
 
 /** Chapter_CQ-only persistence. Deliberately contains no Type_CQ topic or question-type access. */
@@ -368,11 +382,44 @@ abstract class ChapterCqDataDao {
             AND (q.question_id IN (:singleQuestionIds) OR q.stimulus_id IN (:stimulusIds))
         ) WHERE image_id IS NOT NULL
     """)
-    abstract suspend fun imageIdsForQuestionGroupsInChapter(
+    abstract suspend fun imageIdsForQuestionGroupsInChapterChunk(
         chapterId: String,
         singleQuestionIds: List<String>,
         stimulusIds: List<String>,
     ): List<String>
+
+    /** Concept pictures of the same groups; a separate statement so each id list is bound only once. */
+    @Query("""
+        SELECT DISTINCT cp.image_id FROM chapter_cq_concept_parts cp
+        JOIN chapter_cq_concepts co ON co.concept_id=cp.concept_id
+        WHERE cp.image_id IS NOT NULL AND (
+          co.question_id IN (SELECT question_id FROM chapter_cq_questions WHERE chapter_id=:chapterId AND question_id IN (:singleQuestionIds))
+          OR co.stimulus_id IN (SELECT stimulus_id FROM chapter_cq_stimuli WHERE chapter_id=:chapterId AND stimulus_id IN (:stimulusIds))
+        )
+    """)
+    abstract suspend fun conceptImageIdsForQuestionGroupsChunk(
+        chapterId: String,
+        singleQuestionIds: List<String>,
+        stimulusIds: List<String>,
+    ): List<String>
+
+    /** Chunked: each list appears twice in the SQL, so 400 ids per statement stay below 999 variables. */
+    open suspend fun imageIdsForQuestionGroupsInChapter(
+        chapterId: String,
+        singleQuestionIds: List<String>,
+        stimulusIds: List<String>,
+    ): List<String> {
+        val result = LinkedHashSet<String>()
+        for (chunk in chapterCqSqlIdChunks(singleQuestionIds)) {
+            result.addAll(imageIdsForQuestionGroupsInChapterChunk(chapterId, chunk, emptyList()))
+            result.addAll(conceptImageIdsForQuestionGroupsChunk(chapterId, chunk, emptyList()))
+        }
+        for (chunk in chapterCqSqlIdChunks(stimulusIds)) {
+            result.addAll(imageIdsForQuestionGroupsInChapterChunk(chapterId, emptyList(), chunk))
+            result.addAll(conceptImageIdsForQuestionGroupsChunk(chapterId, emptyList(), chunk))
+        }
+        return result.toList()
+    }
 
     /**
      * Delete whole list groups atomically. A stimulus group is accepted only when its parent belongs to
@@ -451,9 +498,6 @@ abstract class ChapterCqDataDao {
     @Query("SELECT subject_id FROM chapter_cq_chapters WHERE chapter_id = :chapterId")
     abstract suspend fun subjectIdForChapter(chapterId: String): String?
 
-    @Query("SELECT COUNT(*) FROM chapter_cq_chapters WHERE chapter_id = :chapterId AND subject_id = :subjectId")
-    abstract suspend fun chapterBelongsToSubject(chapterId: String, subjectId: String): Int
-
     @Query("SELECT COUNT(*) FROM chapter_cq_chapters WHERE subject_id = :subjectId")
     abstract suspend fun countChaptersForSubject(subjectId: String): Int
 
@@ -499,6 +543,9 @@ abstract class ChapterCqDataDao {
     @Query("SELECT COUNT(*) FROM chapter_cq_chapters WHERE subject_id IN (:ids)")
     abstract suspend fun countChaptersInSubjects(ids: List<String>): Int
 
+    @Query("SELECT chapter_id FROM chapter_cq_chapters WHERE subject_id IN (:ids) ORDER BY chapter_id")
+    abstract suspend fun chapterIdsInSubjects(ids: List<String>): List<String>
+
     @Query("SELECT COUNT(*) FROM chapter_cq_questions WHERE chapter_id IN (SELECT chapter_id FROM chapter_cq_chapters WHERE subject_id IN (:ids))")
     abstract suspend fun countQuestionsInSubjects(ids: List<String>): Int
 
@@ -512,6 +559,13 @@ abstract class ChapterCqDataDao {
         JOIN chapter_cq_stimuli st ON st.stimulus_id=si.stimulus_id
         JOIN chapter_cq_chapters c ON c.chapter_id=st.chapter_id
         WHERE c.subject_id IN (:ids)
+        UNION
+        SELECT DISTINCT cp.image_id FROM chapter_cq_concept_parts cp
+        JOIN chapter_cq_concepts co ON co.concept_id=cp.concept_id
+        WHERE cp.image_id IS NOT NULL AND (
+          co.stimulus_id IN (SELECT st.stimulus_id FROM chapter_cq_stimuli st JOIN chapter_cq_chapters c ON c.chapter_id=st.chapter_id WHERE c.subject_id IN (:ids))
+          OR co.question_id IN (SELECT q.question_id FROM chapter_cq_questions q JOIN chapter_cq_chapters c ON c.chapter_id=q.chapter_id WHERE c.subject_id IN (:ids))
+        )
     """)
     abstract suspend fun imageIdsInSubjects(ids: List<String>): List<String>
 
@@ -522,12 +576,20 @@ abstract class ChapterCqDataDao {
             FROM chapter_cq_chapters c WHERE c.subject_id IN (:ids)
           UNION SELECT 'draft:chapter_cq:editor:new:' || c.chapter_id || ':group:' || st.stimulus_id
             FROM chapter_cq_stimuli st JOIN chapter_cq_chapters c ON c.chapter_id=st.chapter_id WHERE c.subject_id IN (:ids)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:new:' || c.chapter_id
+            FROM chapter_cq_chapters c WHERE c.subject_id IN (:ids)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:new:' || c.chapter_id || ':group:' || st.stimulus_id
+            FROM chapter_cq_stimuli st JOIN chapter_cq_chapters c ON c.chapter_id=st.chapter_id WHERE c.subject_id IN (:ids)
           UNION SELECT 'draft:chapter_cq:editor:edit:s-' || st.stimulus_id
             FROM chapter_cq_stimuli st JOIN chapter_cq_chapters c ON c.chapter_id=st.chapter_id WHERE c.subject_id IN (:ids)
           UNION SELECT 'draft:chapter_cq:editor:edit:q-' || q.question_id
             FROM chapter_cq_questions q JOIN chapter_cq_chapters c ON c.chapter_id=q.chapter_id WHERE c.subject_id IN (:ids)
           UNION SELECT 'draft:chapter_cq:editor:edit:' || q.question_id
             FROM chapter_cq_questions q JOIN chapter_cq_chapters c ON c.chapter_id=q.chapter_id WHERE c.subject_id IN (:ids)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:edit:' || q.question_id
+            FROM chapter_cq_questions q JOIN chapter_cq_chapters c ON c.chapter_id=q.chapter_id WHERE c.subject_id IN (:ids)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:edit:' || st.stimulus_id
+            FROM chapter_cq_stimuli st JOIN chapter_cq_chapters c ON c.chapter_id=st.chapter_id WHERE c.subject_id IN (:ids)
         )
     """)
     abstract suspend fun editorDraftJsonInSubjects(ids: List<String>): List<String>
@@ -551,13 +613,30 @@ abstract class ChapterCqDataDao {
             WHERE chapter_id=:chapterId AND stimulus_id IN (:stimulusIds)
           UNION SELECT 'draft:chapter_cq:edit:q-' || question_id FROM chapter_cq_questions
             WHERE chapter_id=:chapterId AND stimulus_id IN (:stimulusIds)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:edit:' || question_id FROM chapter_cq_questions
+            WHERE chapter_id=:chapterId AND question_id IN (:singleQuestionIds)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:edit:' || question_id FROM chapter_cq_questions
+            WHERE chapter_id=:chapterId AND stimulus_id IN (:stimulusIds)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:edit:' || stimulus_id FROM chapter_cq_stimuli
+            WHERE chapter_id=:chapterId AND stimulus_id IN (:stimulusIds)
         )
     """)
-    abstract suspend fun editorDraftJsonForGroups(
+    abstract suspend fun editorDraftJsonForGroupsChunk(
         chapterId: String,
         singleQuestionIds: List<String>,
         stimulusIds: List<String>,
     ): List<String>
+
+    open suspend fun editorDraftJsonForGroups(
+        chapterId: String,
+        singleQuestionIds: List<String>,
+        stimulusIds: List<String>,
+    ): List<String> {
+        val result = ArrayList<String>()
+        for (chunk in singleQuestionIds.distinct().chunked(CHAPTER_CQ_GROUP_DRAFT_CHUNK_SIZE)) result += editorDraftJsonForGroupsChunk(chapterId, chunk, emptyList())
+        for (chunk in stimulusIds.distinct().chunked(CHAPTER_CQ_GROUP_DRAFT_CHUNK_SIZE)) result += editorDraftJsonForGroupsChunk(chapterId, emptyList(), chunk)
+        return result
+    }
 
     /** Remove canonical and legacy edit drafts for the complete groups selected for deletion, in the same transaction. */
     @Query("""
@@ -578,13 +657,34 @@ abstract class ChapterCqDataDao {
             WHERE chapter_id=:chapterId AND stimulus_id IN (:stimulusIds)
           UNION SELECT 'draft:chapter_cq:edit:q-' || question_id FROM chapter_cq_questions
             WHERE chapter_id=:chapterId AND stimulus_id IN (:stimulusIds)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:edit:' || question_id FROM chapter_cq_questions
+            WHERE chapter_id=:chapterId AND question_id IN (:singleQuestionIds)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:edit:' || question_id FROM chapter_cq_questions
+            WHERE chapter_id=:chapterId AND stimulus_id IN (:stimulusIds)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:edit:' || stimulus_id FROM chapter_cq_stimuli
+            WHERE chapter_id=:chapterId AND stimulus_id IN (:stimulusIds)
+          UNION SELECT 'draft:chapter_cq:concept:s-' || stimulus_id FROM chapter_cq_stimuli
+            WHERE chapter_id=:chapterId AND stimulus_id IN (:stimulusIds)
+          UNION SELECT 'draft:chapter_cq:concept:q-' || question_id FROM chapter_cq_questions
+            WHERE chapter_id=:chapterId AND question_id IN (:singleQuestionIds)
         )
     """)
-    abstract suspend fun deleteEditorDraftsForGroups(
+    abstract suspend fun deleteEditorDraftsForGroupsChunk(
         chapterId: String,
         singleQuestionIds: List<String>,
         stimulusIds: List<String>,
     ): Int
+
+    open suspend fun deleteEditorDraftsForGroups(
+        chapterId: String,
+        singleQuestionIds: List<String>,
+        stimulusIds: List<String>,
+    ): Int {
+        var deleted = 0
+        for (chunk in singleQuestionIds.distinct().chunked(CHAPTER_CQ_GROUP_DRAFT_CHUNK_SIZE)) deleted += deleteEditorDraftsForGroupsChunk(chapterId, chunk, emptyList())
+        for (chunk in stimulusIds.distinct().chunked(CHAPTER_CQ_GROUP_DRAFT_CHUNK_SIZE)) deleted += deleteEditorDraftsForGroupsChunk(chapterId, emptyList(), chunk)
+        return deleted
+    }
 
     /** Remove canonical and known legacy Chapter_CQ draft keys before deleting their owning rows. */
     @Query("""
@@ -602,6 +702,18 @@ abstract class ChapterCqDataDao {
           UNION SELECT 'draft:chapter_cq:edit:s-' || st.stimulus_id
             FROM chapter_cq_stimuli st JOIN chapter_cq_chapters c ON c.chapter_id=st.chapter_id WHERE c.subject_id IN (:ids)
           UNION SELECT 'draft:chapter_cq:edit:q-' || q.question_id
+            FROM chapter_cq_questions q JOIN chapter_cq_chapters c ON c.chapter_id=q.chapter_id WHERE c.subject_id IN (:ids)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:new:' || c.chapter_id
+            FROM chapter_cq_chapters c WHERE c.subject_id IN (:ids)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:new:' || c.chapter_id || ':group:' || st.stimulus_id
+            FROM chapter_cq_stimuli st JOIN chapter_cq_chapters c ON c.chapter_id=st.chapter_id WHERE c.subject_id IN (:ids)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:edit:' || st.stimulus_id
+            FROM chapter_cq_stimuli st JOIN chapter_cq_chapters c ON c.chapter_id=st.chapter_id WHERE c.subject_id IN (:ids)
+          UNION SELECT 'draft:chapter_cq:editor:legacy:edit:' || q.question_id
+            FROM chapter_cq_questions q JOIN chapter_cq_chapters c ON c.chapter_id=q.chapter_id WHERE c.subject_id IN (:ids)
+          UNION SELECT 'draft:chapter_cq:concept:s-' || st.stimulus_id
+            FROM chapter_cq_stimuli st JOIN chapter_cq_chapters c ON c.chapter_id=st.chapter_id WHERE c.subject_id IN (:ids)
+          UNION SELECT 'draft:chapter_cq:concept:q-' || q.question_id
             FROM chapter_cq_questions q JOIN chapter_cq_chapters c ON c.chapter_id=q.chapter_id WHERE c.subject_id IN (:ids)
         )
     """)
@@ -655,11 +767,13 @@ abstract class ChapterCqDataDao {
         var chapterCount = 0
         var questionCount = 0
         val images = LinkedHashSet<String>()
-        for (chunk in requestedIds.chunked(100)) {
+        val deletedChapterIds = LinkedHashSet<String>()
+        for (chunk in requestedIds.chunked(CHAPTER_CQ_SUBJECT_CASCADE_CHUNK_SIZE)) {
             val subjects = countSubjectsIn(chunk)
             check(subjects == chunk.size) { "Chapter_CQ subject chunk changed during cascade delete" }
             val chapters = countChaptersInSubjects(chunk)
             val questions = countQuestionsInSubjects(chunk)
+            deletedChapterIds += chapterIdsInSubjects(chunk)
             images += imageIdsInSubjects(chunk)
             deleteDraftsInSubjects(chunk)
             deleteSolutionPartsInSubjects(chunk)
@@ -673,7 +787,7 @@ abstract class ChapterCqDataDao {
             chapterCount += chapters
             questionCount += questions
         }
-        return ChapterCqCascadeDeleted(DeleteCounts(subjectCount, chapterCount, 0, questionCount), images.toList())
+        return ChapterCqCascadeDeleted(DeleteCounts(subjectCount, chapterCount, 0, questionCount), images.toList(), deletedChapterIds.toList())
     }
 
     @Query("DELETE FROM chapter_cq_subjects WHERE subject_id=:subjectId")
@@ -704,11 +818,51 @@ abstract class ChapterCqDataDao {
         return DeleteOutcome.Deleted
     }
 
+    /** Canonical and isolated legacy-editor drafts whose owner is this chapter. Read before delete for media journaling. */
+    @Query("""
+        SELECT value_json FROM app_metadata
+        WHERE `key` = 'draft:chapter_cq:editor:new:' || :chapterId
+           OR `key` = 'draft:chapter_cq:editor:legacy:new:' || :chapterId
+           OR substr(`key`, 1, length('draft:chapter_cq:editor:legacy:new:' || :chapterId || ':group:')) = 'draft:chapter_cq:editor:legacy:new:' || :chapterId || ':group:'
+           OR substr(`key`, 1, length('draft:chapter_cq:editor:new:' || :chapterId || ':group:')) = 'draft:chapter_cq:editor:new:' || :chapterId || ':group:'
+    """)
+    abstract suspend fun editorDraftJsonForChapter(chapterId: String): List<String>
+
+    @Query("""
+        DELETE FROM app_metadata
+        WHERE `key` = 'draft:chapter_cq:editor:new:' || :chapterId
+           OR `key` = 'draft:chapter_cq:editor:legacy:new:' || :chapterId
+           OR substr(`key`, 1, length('draft:chapter_cq:editor:legacy:new:' || :chapterId || ':group:')) = 'draft:chapter_cq:editor:legacy:new:' || :chapterId || ':group:'
+           OR substr(`key`, 1, length('draft:chapter_cq:editor:new:' || :chapterId || ':group:')) = 'draft:chapter_cq:editor:new:' || :chapterId || ':group:'
+           OR `key` IN (SELECT 'draft:chapter_cq:concept:s-' || stimulus_id FROM chapter_cq_stimuli WHERE chapter_id = :chapterId)
+    """)
+    abstract suspend fun deleteNewDraftsForChapter(chapterId: String): Int
+
+    /** Concept pictures of a chapter, read before the empty-chapter delete removes its question-less stimuli. */
+    @Query("""
+        SELECT DISTINCT cp.image_id FROM chapter_cq_concept_parts cp
+        JOIN chapter_cq_concepts co ON co.concept_id=cp.concept_id
+        JOIN chapter_cq_stimuli st ON st.stimulus_id=co.stimulus_id
+        WHERE cp.image_id IS NOT NULL AND st.chapter_id=:chapterId
+    """)
+    abstract suspend fun conceptImageIdsForChapter(chapterId: String): List<String>
+
+    @Query("""
+        DELETE FROM chapter_cq_stimuli
+        WHERE chapter_id = :chapterId
+          AND NOT EXISTS (SELECT 1 FROM chapter_cq_questions q WHERE q.stimulus_id = chapter_cq_stimuli.stimulus_id)
+    """)
+    abstract suspend fun deleteQuestionlessStimuliInChapter(chapterId: String): Int
+
     @Transaction
     open suspend fun deleteChapterIfEmpty(chapterId: String): DeleteOutcome {
         if (countChapter(chapterId) == 0) return DeleteOutcome.NotFound
         val questions = countQuestionsForChapter(chapterId)
         if (questions > 0) return DeleteOutcome.NotEmpty(0, questions)
+        // Remove canonical plus isolated legacy new-editor drafts in the same DB transaction as the chapter.
+        deleteNewDraftsForChapter(chapterId)
+        // A stimulus without any question (legacy/broken data) would block the chapter delete through FK RESTRICT.
+        deleteQuestionlessStimuliInChapter(chapterId)
         deleteChapterRow(chapterId)
         return DeleteOutcome.Deleted
     }
@@ -743,15 +897,6 @@ abstract class ChapterCqDataDao {
 
     @Query("SELECT COUNT(*) FROM chapter_cq_questions WHERE chapter_id = :chapterId AND question_text = :text AND question_id <> :excludeQuestionId")
     abstract suspend fun countDuplicateQuestionExcept(chapterId: String, text: String, excludeQuestionId: String): Int
-
-    @Query("""
-        SELECT DISTINCT pq.chapter_cq_question_id AS question_id, p.paper_id AS paper_id,
-               p.short_name AS short_name, p.title AS title
-        FROM paper_question_items pq JOIN papers p ON p.paper_id=pq.paper_id
-        WHERE pq.chapter_cq_question_id = :questionId
-        ORDER BY p.short_name, p.title, p.paper_id
-    """)
-    abstract suspend fun paperUsagesForQuestion(questionId: String): List<QuestionPaperUsageDb>
 
     @Query("""
         SELECT DISTINCT pq.chapter_cq_question_id AS question_id, p.paper_id AS paper_id,
@@ -824,6 +969,9 @@ abstract class ChapterCqDataDao {
     @Query("SELECT COUNT(*) FROM chapter_cq_question_categories WHERE category_id=:categoryId")
     abstract suspend fun chapterCategoryExists(categoryId: String): Int
 
+    @Query("SELECT COUNT(*) FROM chapter_cq_stimulus_category_links WHERE stimulus_id=:stimulusId AND category_id=:categoryId")
+    abstract suspend fun stimulusCategoryAlreadyLinked(stimulusId: String, categoryId: String): Int
+
     @Query("SELECT COUNT(*) FROM chapter_cq_stimuli WHERE stimulus_id=:stimulusId AND chapter_id=:chapterId")
     abstract suspend fun stimulusInChapter(stimulusId: String, chapterId: String): Int
 
@@ -850,9 +998,10 @@ abstract class ChapterCqDataDao {
     ): Boolean {
         if (chapterId.isBlank() || categoryIds.any(String::isBlank) || categoryIds.distinct().size != categoryIds.size) return false
         if ((stimulusId == null) == (singleQuestionId == null)) return false
-        if (categoryIds.any { activeChapterCategory(it) == 0 }) return false
         if (stimulusId != null) {
             if (stimulusInChapter(stimulusId, chapterId) != 1) return false
+            // Keep an archived category only if this exact stimulus already owned the link.
+            if (categoryIds.any { activeChapterCategory(it) == 0 && stimulusCategoryAlreadyLinked(stimulusId, it) == 0 }) return false
             clearStimulusCategories(stimulusId)
             categoryIds.forEach { insertStimulusCategory(ChapterCqStimulusCategoryLinksEntity(stimulusId, it, now)) }
             check(touchStimulus(stimulusId, chapterId, now) == 1)
@@ -862,6 +1011,8 @@ abstract class ChapterCqDataDao {
         val questionId = singleQuestionId ?: return false
         val questionRow = question(questionId) ?: return false
         if (questionRow.chapterId != chapterId || questionRow.stimulusId != null) return false
+        // Keep an archived category only if this exact single-question card already owned the link.
+        if (categoryIds.any { activeChapterCategory(it) == 0 && categoryAlreadyLinked(questionId, it) == 0 }) return false
         clearQuestionCategories(questionId)
         categoryIds.forEach { insertCategoryLink(ChapterCqQuestionCategoryLinksEntity(questionId, it, now)) }
         check(touchQuestion(questionId, chapterId, now) == 1)
@@ -879,6 +1030,9 @@ abstract class ChapterCqDataDao {
     @Query("SELECT COUNT(*) FROM chapter_cq_question_boards WHERE question_id = :questionId AND board_code = :boardCode AND year = :year")
     abstract suspend fun boardAlreadyLinked(questionId: String, boardCode: String, year: Long): Int
 
+    @Query("SELECT COUNT(*) FROM chapter_cq_stimulus_boards WHERE stimulus_id = :stimulusId AND board_code = :boardCode AND year = :year")
+    abstract suspend fun stimulusBoardAlreadyLinked(stimulusId: String, boardCode: String, year: Long): Int
+
     @Query("SELECT COUNT(*) FROM chapter_cq_question_category_links WHERE question_id = :questionId AND category_id = :categoryId")
     abstract suspend fun categoryAlreadyLinked(questionId: String, categoryId: String): Int
 
@@ -891,6 +1045,26 @@ abstract class ChapterCqDataDao {
     @Query("SELECT * FROM chapter_cq_stimulus_images WHERE stimulus_id = :stimulusId ORDER BY position, image_id")
     abstract suspend fun stimulusImages(stimulusId: String): List<ChapterCqStimulusImagesEntity>
 
+    // ---- concept travelling with a copied card (plan C1-গ) -------------------------------------------------
+
+    @Query("SELECT * FROM chapter_cq_concepts WHERE stimulus_id = :stimulusId")
+    abstract suspend fun conceptOfStimulus(stimulusId: String): ChapterCqConceptsEntity?
+
+    @Query("SELECT * FROM chapter_cq_concepts WHERE question_id = :questionId")
+    abstract suspend fun conceptOfQuestion(questionId: String): ChapterCqConceptsEntity?
+
+    @Query("SELECT * FROM chapter_cq_concept_parts WHERE concept_id = :conceptId ORDER BY position")
+    abstract suspend fun conceptPartsOf(conceptId: String): List<ChapterCqConceptPartsEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insertCopiedConcept(row: ChapterCqConceptsEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insertCopiedConceptParts(rows: List<ChapterCqConceptPartsEntity>)
+
+    @Query("SELECT COUNT(*) FROM chapter_cq_concept_parts WHERE concept_id = :conceptId")
+    abstract suspend fun conceptPartCount(conceptId: String): Int
+
     /** Creates a complete one- or multi-label card atomically, including all parent/child metadata. */
     @Transaction
     open suspend fun saveChapterGroup(
@@ -900,7 +1074,11 @@ abstract class ChapterCqDataDao {
         stimulusImages: List<ChapterCqStimulusImagesEntity>,
         stimulusCategoryIds: List<String>,
         questionRows: List<ChapterCqQuestionWriteBundle>,
-        draftKey: String,
+        draftKey: String?,
+        allowArchivedBoardCodes: Set<String> = emptySet(),
+        allowArchivedQuestionCategoryIds: Set<String> = emptySet(),
+        allowArchivedStimulusCategoryIds: Set<String> = emptySet(),
+        conceptCopy: NewConceptCopy? = null,
     ): Boolean {
         if (chapterId.isBlank() || chapterExists(chapterId) != 1 || questionRows.isEmpty()) return false
         if (questionRows.map { it.question.subquestionLabel }.distinct().size != questionRows.size) return false
@@ -908,17 +1086,31 @@ abstract class ChapterCqDataDao {
         if (questionRows.any { it.question.chapterId != chapterId || it.question.stimulusId != stimulusRow?.stimulusId }) return false
         if (stimulusRow != null && (stimulusRow.chapterId != chapterId || stimulusRow.stimulusId.isBlank())) return false
         if (stimulusRow == null && (stimulusBoards.isNotEmpty() || stimulusImages.isNotEmpty() || stimulusCategoryIds.isNotEmpty())) return false
-        if (stimulusBoards.any { it.stimulusId != stimulusRow?.stimulusId || activeBoard(it.boardCode) != 1 }) return false
+        if (stimulusBoards.any {
+                it.stimulusId != stimulusRow?.stimulusId ||
+                    (activeBoard(it.boardCode) != 1 && (it.boardCode !in allowArchivedBoardCodes || boardExists(it.boardCode) != 1))
+            }) return false
         if (stimulusImages.any { it.stimulusId != stimulusRow?.stimulusId || it.imageId.isBlank() || it.placement !in setOf("TOP", "BOTTOM") || imageExists(it.imageId) != 1 }) return false
-        if (stimulusCategoryIds.any { activeChapterCategory(it) != 1 } || stimulusCategoryIds.distinct().size != stimulusCategoryIds.size) return false
+        if (stimulusCategoryIds.any {
+                activeChapterCategory(it) != 1 &&
+                    (it !in allowArchivedStimulusCategoryIds || chapterCategoryExists(it) != 1)
+            } || stimulusCategoryIds.distinct().size != stimulusCategoryIds.size) return false
         val allQuestionIds = questionRows.map { it.question.questionId }
         if (allQuestionIds.any(String::isBlank) || allQuestionIds.distinct().size != allQuestionIds.size) return false
         for (bundle in questionRows) {
             val q = bundle.question
             if (!q.marks.isFinite() || q.marks <= 0.0 || q.subquestionLabel !in setOf("ক", "খ", "গ", "ঘ")) return false
             if (bundle.solutionParts.any { it.questionId != q.questionId || it.partType !in setOf("TEXT", "IMAGE") || (it.partType == "IMAGE" && (it.imageId.isNullOrBlank() || imageExists(it.imageId) != 1)) }) return false
-            if (bundle.questionBoards.any { it.questionId != q.questionId || activeBoard(it.boardCode) != 1 }) return false
-            if (bundle.questionCategories.any { it.questionId != q.questionId || activeChapterCategory(it.categoryId) != 1 }) return false
+            if (bundle.questionBoards.any {
+                    it.questionId != q.questionId ||
+                        (activeBoard(it.boardCode) != 1 && (it.boardCode !in allowArchivedBoardCodes || boardExists(it.boardCode) != 1))
+                }) return false
+            if (bundle.questionCategories.any {
+                    it.questionId != q.questionId ||
+                        (activeChapterCategory(it.categoryId) != 1 &&
+                        (it.categoryId !in allowArchivedQuestionCategoryIds || chapterCategoryExists(it.categoryId) != 1) &&
+                        categoryAlreadyLinked(q.questionId, it.categoryId) == 0)
+                }) return false
             if (bundle.solutionParts.map { it.position }.distinct().size != bundle.solutionParts.size) return false
             if (bundle.questionBoards.map { it.boardCode to it.year }.distinct().size != bundle.questionBoards.size) return false
             if (bundle.questionCategories.map { it.categoryId }.distinct().size != bundle.questionCategories.size) return false
@@ -938,7 +1130,11 @@ abstract class ChapterCqDataDao {
         questionRows.sortedBy { mapOf("ক" to 1, "খ" to 2, "গ" to 3, "ঘ" to 4)[it.question.subquestionLabel] ?: 9 }
             .forEach { bundle ->
                 val q = bundle.question.copy(ftsId = allocator.next(), sortOrder = nextGroupSortOrder)
-                check(saveQuestionBundleBody(q, bundle.solutionParts, bundle.questionBoards, bundle.questionCategories)) {
+                check(saveQuestionBundleBody(
+                    q, bundle.solutionParts, bundle.questionBoards, bundle.questionCategories,
+                    allowArchivedQuestionCategoryIds = allowArchivedQuestionCategoryIds,
+                    allowArchivedBoardCodes = allowArchivedBoardCodes,
+                )) {
                     "Chapter_CQ question bundle was rejected"
                 }
             }
@@ -955,7 +1151,18 @@ abstract class ChapterCqDataDao {
             }
             check(solutionParts(q.questionId).size == bundle.solutionParts.size) { "Chapter_CQ solution read-back mismatch" }
         }
-        check(deleteEditorDraftMetadata(draftKey) >= 0) { "Chapter_CQ draft cleanup failed" }
+        if (conceptCopy != null && conceptCopy.parts.isNotEmpty()) {
+            // Same rule as Type CQ: the concept is written with its card, and any failure rolls back both.
+            val ownerQuestionId = if (stimulusRow == null) questionRows.singleOrNull()?.question?.questionId else null
+            check(stimulusRow != null || ownerQuestionId != null) { "Chapter_CQ concept copy needs a stimulus or one question" }
+            val conceptNow = (stimulusRow?.updatedAt ?: questionRows.first().question.updatedAt)
+            insertCopiedConcept(ChapterCqConceptsEntity(conceptCopy.conceptId, stimulusRow?.stimulusId, ownerQuestionId, conceptCopy.categoryId, conceptNow, conceptNow))
+            insertCopiedConceptParts(conceptCopy.parts.mapIndexed { index, part ->
+                ChapterCqConceptPartsEntity(part.partId, conceptCopy.conceptId, index.toLong(), part.partType, part.textContent, part.imageId, conceptNow)
+            })
+            check(conceptPartCount(conceptCopy.conceptId) == conceptCopy.parts.size) { "Chapter_CQ concept copy read-back mismatch" }
+        }
+        if (draftKey != null) check(deleteEditorDraftMetadata(draftKey) >= 0) { "Chapter_CQ draft cleanup failed" }
         return true
     }
 
@@ -993,16 +1200,29 @@ abstract class ChapterCqDataDao {
         if (finalIds.isEmpty() || finalIds.distinct().size != finalIds.size || finalIds.toSet() != survivors + (finalIds.toSet() - expectedQuestionIds.toSet())) return false
         if (finalIds.any { it in expectedQuestionIds && it !in survivors }) return false
         if (questionRows.any { it.question.chapterId != chapterId || it.question.stimulusId != currentStimulusId }) return false
-        if (stimulusBoards != null && stimulusBoards.any { it.stimulusId != currentStimulusId || activeBoard(it.boardCode) != 1 }) return false
+        if (stimulusBoards != null && stimulusBoards.any {
+                it.stimulusId != currentStimulusId ||
+                    (activeBoard(it.boardCode) != 1 && stimulusBoardAlreadyLinked(currentStimulusId.orEmpty(), it.boardCode, it.year) == 0)
+            }) return false
         if (stimulusImages != null && stimulusImages.any { it.stimulusId != currentStimulusId || imageExists(it.imageId) != 1 || it.placement !in setOf("TOP", "BOTTOM") }) return false
-        if (stimulusCategoryIds != null && (stimulusCategoryIds.distinct().size != stimulusCategoryIds.size || stimulusCategoryIds.any { activeChapterCategory(it) != 1 })) return false
+        if (stimulusCategoryIds != null && (stimulusCategoryIds.distinct().size != stimulusCategoryIds.size ||
+                stimulusCategoryIds.any {
+                    activeChapterCategory(it) != 1 &&
+                        (currentStimulusId == null || stimulusCategoryAlreadyLinked(currentStimulusId, it) == 0)
+                })) return false
         for (bundle in questionRows) {
             val q = bundle.question
             val old = question(q.questionId)
             if (old != null && old.chapterId != chapterId) return false
             if (bundle.solutionParts.any { it.questionId != q.questionId || (it.imageId != null && imageExists(it.imageId) != 1) }) return false
-            if (bundle.questionBoards.any { it.questionId != q.questionId || activeBoard(it.boardCode) != 1 }) return false
-            if (bundle.questionCategories.any { it.questionId != q.questionId || activeChapterCategory(it.categoryId) != 1 }) return false
+            if (bundle.questionBoards.any {
+                    it.questionId != q.questionId ||
+                        (activeBoard(it.boardCode) != 1 && boardAlreadyLinked(q.questionId, it.boardCode, it.year) == 0)
+                }) return false
+            if (bundle.questionCategories.any {
+                    it.questionId != q.questionId ||
+                        (activeChapterCategory(it.categoryId) != 1 && categoryAlreadyLinked(q.questionId, it.categoryId) == 0)
+                }) return false
         }
 
         // From here on, exceptions abort the Room transaction; do not return false after a partial mutation.
@@ -1055,6 +1275,9 @@ abstract class ChapterCqDataDao {
         parts: List<ChapterCqSolutionPartsEntity>,
         boards: List<ChapterCqQuestionBoardsEntity>,
         categories: List<ChapterCqQuestionCategoryLinksEntity>,
+        allowArchivedQuestionCategoryIds: Set<String> = emptySet(),
+        /** Archived board codes a deliberate copy may preserve (same rule as the outer bundle validation). */
+        allowArchivedBoardCodes: Set<String> = emptySet(),
     ): Boolean {
         if (chapterExists(question.chapterId) == 0) return false
         if (!question.marks.isFinite() || question.marks <= 0.0 || question.subquestionLabel !in setOf("ক", "খ", "গ", "ঘ")) return false
@@ -1064,8 +1287,16 @@ abstract class ChapterCqDataDao {
         val existing = question(question.questionId)
         if (existing != null && existing.chapterId != question.chapterId) return false
         // Existing archived references may be retained while editing, but an archived reference cannot be newly assigned.
-        if (boards.any { activeBoard(it.boardCode) == 0 && boardAlreadyLinked(question.questionId, it.boardCode, it.year) == 0 }) return false
-        if (categories.any { activeCategory(it.categoryId) == 0 && categoryAlreadyLinked(question.questionId, it.categoryId) == 0 }) return false
+        if (boards.any {
+                activeBoard(it.boardCode) == 0 &&
+                    (it.boardCode !in allowArchivedBoardCodes || boardExists(it.boardCode) != 1) &&
+                    boardAlreadyLinked(question.questionId, it.boardCode, it.year) == 0
+            }) return false
+        if (categories.any {
+                activeCategory(it.categoryId) == 0 &&
+                    (it.categoryId !in allowArchivedQuestionCategoryIds || chapterCategoryExists(it.categoryId) != 1) &&
+                    categoryAlreadyLinked(question.questionId, it.categoryId) == 0
+            }) return false
         if (existing == null) {
             val allocator = FtsIdAllocator(maxFtsId())
             insertQuestion(question.copy(ftsId = allocator.next(), sortOrder = nextQuestionSortOrder(question.chapterId)))
@@ -1092,6 +1323,10 @@ abstract class ChapterCqDataDao {
         mustUpdateExisting: Boolean,
         draftKey: String,
         stimulusImageRows: List<ChapterCqStimulusImagesEntity>? = null,
+        /** Source stimulus whose complete links should be copied when creating a deliberate duplicate. */
+        sourceStimulusIdForClone: String? = null,
+        /** Existing archived question-category links that a deliberate duplicate is allowed to preserve. */
+        allowArchivedQuestionCategoryIds: Set<String> = emptySet(),
     ): Boolean {
         // Validate every condition that could make saveQuestionBundle return false BEFORE writing a stimulus.
         // Exceptions during later inserts still roll the enclosing Room transaction back.
@@ -1103,17 +1338,29 @@ abstract class ChapterCqDataDao {
         if (existingQuestion != null && existingQuestion.chapterId != question.chapterId) return false
         if (parts.any { it.questionId != question.questionId } || boards.any { it.questionId != question.questionId } || categories.any { it.questionId != question.questionId }) return false
         if (boards.any { activeBoard(it.boardCode) == 0 && boardAlreadyLinked(question.questionId, it.boardCode, it.year) == 0 }) return false
-        if (categories.any { activeCategory(it.categoryId) == 0 && categoryAlreadyLinked(question.questionId, it.categoryId) == 0 }) return false
+        if (categories.any {
+                activeCategory(it.categoryId) == 0 &&
+                    (it.categoryId !in allowArchivedQuestionCategoryIds || chapterCategoryExists(it.categoryId) != 1) &&
+                    categoryAlreadyLinked(question.questionId, it.categoryId) == 0
+            }) return false
         if (stimulusImageRows != null && stimulusImageRows.any { it.imageId.isBlank() || it.placement !in setOf("TOP", "BOTTOM") || imageExists(it.imageId) == 0 }) return false
-        if (stimulusRow == null && stimulusImageRows.orEmpty().isNotEmpty()) return false
+        if (stimulusRow == null && (stimulusImageRows.orEmpty().isNotEmpty() || sourceStimulusIdForClone != null)) return false
+        if (sourceStimulusIdForClone != null && (sourceStimulusIdForClone == stimulusRow?.stimulusId ||
+                stimulusInChapter(sourceStimulusIdForClone, question.chapterId) != 1)) return false
         var target = question
         var effectiveStimulus: ChapterCqStimuliEntity? = null
+        var inheritedStimulusSourceId: String? = sourceStimulusIdForClone
         if (stimulusRow != null) {
             if (stimulusRow.chapterId != question.chapterId) return false
             val existingStimulus = stimulus(stimulusRow.stimulusId)
             if (existingStimulus == null) {
                 insertStimulus(stimulusRow)
                 effectiveStimulus = stimulusRow
+                // Duplicate is a full-fidelity operation: copy every relation owned by the source stimulus,
+                // not only the image links. Explicit image rows below may still replace the inherited list.
+                sourceStimulusIdForClone?.let { sourceId ->
+                    copyStimulusRelations(sourceId, stimulusRow.stimulusId)
+                }
             } else {
                 if (existingStimulus.chapterId != question.chapterId) return false
                 val contentChanged = existingStimulus.stimulusText != stimulusRow.stimulusText ||
@@ -1121,13 +1368,12 @@ abstract class ChapterCqDataDao {
                 val sharedByOtherQuestions = countQuestionsForStimulus(existingStimulus.stimulusId) > 1
                 if (sharedByOtherQuestions && contentChanged) {
                     // A per-question editor must not silently change the stimulus of other questions in the same group.
-                    // Clone the stimulus and its existing image links, then attach only this question to the clone.
+                    // Clone all stimulus-owned relations, then attach only this question to the clone.
                     val clonedId = "ccs_${UUID.randomUUID()}"
                     val cloned = stimulusRow.copy(stimulusId = clonedId, createdAt = stimulusRow.updatedAt, updatedAt = stimulusRow.updatedAt)
                     insertStimulus(cloned)
-                    stimulusImages(existingStimulus.stimulusId).forEach { imageLink ->
-                        insertStimulusImage(imageLink.copy(stimulusId = clonedId))
-                    }
+                    inheritedStimulusSourceId = existingStimulus.stimulusId
+                    copyStimulusRelations(existingStimulus.stimulusId, clonedId)
                     effectiveStimulus = cloned
                 } else {
                     if (!sharedByOtherQuestions && contentChanged) {
@@ -1151,8 +1397,22 @@ abstract class ChapterCqDataDao {
                 insertStimulusImage(row.copy(stimulusId = effectiveId, position = index.toLong()))
             }
         }
+        if (effectiveStimulus != null && inheritedStimulusSourceId != null) {
+            val targetId = effectiveStimulus!!.stimulusId
+            val sourceBoards = stimulusBoards(inheritedStimulusSourceId!!)
+                .map { Triple(it.boardCode, it.year, it.sortOrder) }
+            val targetBoards = stimulusBoards(targetId)
+                .map { Triple(it.boardCode, it.year, it.sortOrder) }
+            check(targetBoards == sourceBoards) { "Chapter_CQ cloned stimulus board read-back mismatch" }
+            check(stimulusCategoryIds(targetId).toSet() == stimulusCategoryIds(inheritedStimulusSourceId!!).toSet()) {
+                "Chapter_CQ cloned stimulus category read-back mismatch"
+            }
+        }
         // If any bundle/read-back condition fails, throw so the enclosing transaction rolls back stimulus edits too.
-        check(saveQuestionBundleBody(target, parts, boards, categories)) { "Chapter_CQ question bundle was rejected" }
+        check(saveQuestionBundleBody(
+            target, parts, boards, categories,
+            allowArchivedQuestionCategoryIds = allowArchivedQuestionCategoryIds,
+        )) { "Chapter_CQ question bundle was rejected" }
         val expectedStimulusId = effectiveStimulus?.stimulusId ?: question.stimulusId
         val storedQuestion = question(question.questionId)
         check(storedQuestion != null && storedQuestion.chapterId == question.chapterId &&
@@ -1190,11 +1450,38 @@ abstract class ChapterCqDataDao {
         return true
     }
 
+    /** Copy every stimulus-owned relation when a legacy per-question edit detaches a shared stimulus or a card is duplicated. */
+    private suspend fun copyStimulusRelations(sourceStimulusId: String, targetStimulusId: String) {
+        val sourceImages = stimulusImages(sourceStimulusId)
+        sourceImages.forEach { image ->
+            insertStimulusImage(image.copy(stimulusId = targetStimulusId))
+        }
+        stimulusBoards(sourceStimulusId).forEach { board ->
+            insertStimulusBoard(board.copy(id = "ccsb_${UUID.randomUUID()}", stimulusId = targetStimulusId))
+        }
+        stimulusCategoryLinksForIds(listOf(sourceStimulusId)).forEach { link ->
+            insertStimulusCategory(link.copy(stimulusId = targetStimulusId))
+        }
+
+        // This helper is called only from saveQuestionWithStimulusBundle's Room transaction.
+        // Verify the copied image mapping before any caller can commit the new stimulus.
+        val expectedImages = sourceImages.map { Triple(it.imageId, it.position, it.placement) }
+        val copiedImages = stimulusImages(targetStimulusId).map { Triple(it.imageId, it.position, it.placement) }
+        check(copiedImages == expectedImages) { "Chapter_CQ cloned stimulus image read-back mismatch" }
+    }
+
     @Query("DELETE FROM app_metadata WHERE `key` = :draftKey")
     abstract suspend fun deleteEditorDraftMetadata(draftKey: String): Int
 
     @Query("SELECT COUNT(*) FROM chapter_cq_chapters WHERE chapter_id = :chapterId")
     abstract suspend fun chapterExists(chapterId: String): Int
+
+    /** v0.2.123: used by the draft writer to detect a card that was deleted while its editor write was still queued. */
+    @Query("SELECT COUNT(*) FROM chapter_cq_questions WHERE question_id = :questionId")
+    abstract suspend fun questionRowExists(questionId: String): Int
+
+    @Query("SELECT COUNT(*) FROM chapter_cq_stimuli WHERE stimulus_id = :stimulusId")
+    abstract suspend fun stimulusRowExists(stimulusId: String): Int
 
     @Query("SELECT COUNT(*) FROM chapter_cq_questions WHERE stimulus_id = :stimulusId")
     abstract suspend fun countQuestionsForStimulus(stimulusId: String): Int
@@ -1207,6 +1494,9 @@ abstract class ChapterCqDataDao {
 
     @Query("SELECT COUNT(*) FROM chapter_cq_stimuli WHERE stimulus_id = :stimulusId AND chapter_id = :chapterId")
     abstract suspend fun stimulusBelongsToChapter(stimulusId: String, chapterId: String): Int
+
+    @Query("SELECT COUNT(*) FROM board_catalog WHERE code = :code")
+    abstract suspend fun boardExists(code: String): Int
 
     @Query("SELECT COUNT(*) FROM board_catalog WHERE code = :code AND is_archived = 0")
     abstract suspend fun activeBoard(code: String): Int

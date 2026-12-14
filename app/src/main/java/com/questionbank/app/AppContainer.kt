@@ -21,6 +21,7 @@ import com.questionbank.app.data.repository.GlobalQuestionSearchRepositoryImpl
 import com.questionbank.app.data.repository.EditorDraftRepositoryImpl
 import com.questionbank.app.data.repository.cq.TypeCqQuestionStoreAdapter
 import com.questionbank.app.data.repository.cq.ChapterCqQuestionStoreImpl
+import com.questionbank.app.data.repository.cq.ChapterCqDraftOwnerGuard
 import com.questionbank.app.domain.repository.ChapterCqRepository
 import com.questionbank.app.domain.repository.PaperRepository
 import com.questionbank.app.domain.repository.CategoryRepository
@@ -28,6 +29,8 @@ import com.questionbank.app.domain.repository.MediaRepository
 import com.questionbank.app.domain.repository.TypeCqRepository
 import com.questionbank.app.domain.repository.EditorDraftRepository
 import com.questionbank.app.domain.hierarchy.TypeCqHierarchyRepository
+import com.questionbank.app.data.repository.ConceptRepositoryImpl
+import com.questionbank.app.domain.repository.ConceptRepository
 import com.questionbank.app.domain.question.TypeCqQuestionRepository
 import com.questionbank.app.domain.search.GlobalQuestionSearchUseCase
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -136,7 +139,14 @@ class AppContainer(private val appContext: Context) {
             withCascadeMediaJournal = { collect, commit ->
                 imagePipeline.runMutationWithImageCleanup(ImageScope.CHAPTER_CQ, collect, commit)
             },
-            afterContentsDeleted = { selectedQuestions.pruneMissing() },
+            afterContentsDeleted = { deletedChapterIds ->
+                try {
+                    selectedQuestions.pruneMissing()
+                } finally {
+                    // Clipboard cleanup is synchronous and must still run if selection pruning fails/cancels.
+                    cardClipboard.removeContainers(com.questionbank.app.domain.cq.CqScopeSpec.CHAPTER_CQ, deletedChapterIds.toSet())
+                }
+            },
         )
     }
     /** Copy / cut clipboard of the Create list (step C). Lives here so it survives a tab change; it is lost when the app process ends. */
@@ -165,6 +175,9 @@ class AppContainer(private val appContext: Context) {
         EditorDraftRepositoryImpl(
             dao = database.sharedDataDao(),
             beforeWrite = { database.forceFullSync() },
+            ownerExists = { scope, ownerId ->
+                ChapterCqDraftOwnerGuard.ownerExistsForScope(database.chapterCqDataDao(), scope, ownerId)
+            },
             releaseDraftImages = { scope, imageIds ->
                 val imageScope = when (scope) {
                     "type_cq" -> ImageScope.TYPE_CQ
@@ -177,6 +190,62 @@ class AppContainer(private val appContext: Context) {
                     catch (_: Exception) { /* image reference resolver prevents destructive cleanup */ }
                 }
             },
+        )
+    }
+    /** Concepts, one repository per scope (step C1-খ). No screen uses them yet. */
+    val typeCqConcepts: ConceptRepository by lazy {
+        ConceptRepositoryImpl.typeCq(
+            dao = database.typeCqConceptDao(),
+            media = database.mediaDataDao(),
+            beforeWrite = { database.forceFullSync() },
+            withImageCleanup = { collect, commit ->
+                imagePipeline.runMutationWithImageCleanup(ImageScope.TYPE_CQ, collect, commit)
+            },
+        )
+    }
+    val chapterCqConcepts: ConceptRepository by lazy {
+        ConceptRepositoryImpl.chapterCq(
+            dao = database.chapterCqConceptDao(),
+            media = database.mediaDataDao(),
+            beforeWrite = { database.forceFullSync() },
+            withImageCleanup = { collect, commit ->
+                imagePipeline.runMutationWithImageCleanup(ImageScope.CHAPTER_CQ, collect, commit)
+            },
+        )
+    }
+    /** The last choice of the Profile concept window (step C5-ক); lives as long as the app process, nothing is stored. */
+    val conceptFilterMemory: com.questionbank.app.domain.concept.ConceptFilterMemory by lazy {
+        com.questionbank.app.domain.concept.ConceptFilterMemory()
+    }
+    /**
+     * Pictures a concept draft no longer holds are deleted when nothing else uses them: ImagePipeline.deleteImage asks the
+     * reference resolver (saved concepts, question drafts and concept drafts) and refuses while any reference is left.
+     */
+    private fun conceptDraftImageRelease(imageScope: ImageScope): suspend (Set<String>) -> Unit = { imageIds ->
+        imageIds.forEach { imageId ->
+            try { imagePipeline.deleteImage(imageId, imageScope) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { /* the resolver keeps a still-used picture; a failed cleanup only leaves an unused row */ }
+        }
+    }
+
+    /** Unsaved concept-editor drafts, one store per scope (step C3-ক); the picture release is wired in step C3-গ-ক. */
+    val typeCqConceptDrafts: com.questionbank.app.domain.repository.ConceptDraftRepository by lazy {
+        com.questionbank.app.data.repository.ConceptDraftRepositoryImpl(
+            dao = database.sharedDataDao(),
+            scope = com.questionbank.app.domain.cq.CqScopeSpec.TYPE,
+            cardExists = { groupKey -> typeCqConcepts.cardExists(groupKey) },
+            beforeWrite = { database.forceFullSync() },
+            releaseDraftImages = conceptDraftImageRelease(ImageScope.TYPE_CQ),
+        )
+    }
+    val chapterCqConceptDrafts: com.questionbank.app.domain.repository.ConceptDraftRepository by lazy {
+        com.questionbank.app.data.repository.ConceptDraftRepositoryImpl(
+            dao = database.sharedDataDao(),
+            scope = com.questionbank.app.domain.cq.CqScopeSpec.CHAPTER,
+            cardExists = { groupKey -> chapterCqConcepts.cardExists(groupKey) },
+            beforeWrite = { database.forceFullSync() },
+            releaseDraftImages = conceptDraftImageRelease(ImageScope.CHAPTER_CQ),
         )
     }
     val categories: CategoryRepository by lazy { CategoryRepositoryImpl(database.categoryDataDao()) { database.forceFullSync() } }

@@ -201,4 +201,15 @@ class HierarchyListLogicTest {
     fun doneTextReportsWhatWasDeleted() {
         assertEquals("২ টি বিষয় ও ভেতরের সব মুছে ফেলা হয়েছে (১৪ টি অধ্যায়, ৯০ টি টপিক, ৪৯ টি প্রশ্ন)।", deleteDoneText(counts))
     }
+    @Test
+    fun chapterCqDeleteTextsOmitTheTopicLevel() {
+        val chapterOnly = DeleteCounts(subjects = 1, chapters = 3, topics = 0, questions = 7)
+        assertEquals("১ টি বিষয়, ৩ টি অধ্যায়, ৭ টি প্রশ্ন", deleteCountsText(chapterOnly, hasTopics = false))
+        val confirm = deleteConfirmText(listOf("Physics"), chapterOnly, hasTopics = false)
+        assertFalse(confirm, confirm.contains("টপিক"))
+        val done = deleteDoneText(chapterOnly, hasTopics = false)
+        assertEquals("১ টি বিষয় ও ভেতরের সব মুছে ফেলা হয়েছে (৩ টি অধ্যায়, ৭ টি প্রশ্ন)।", done)
+        // Type CQ keeps the topic number.
+        assertTrue(deleteCountsText(chapterOnly).contains("টপিক"))
+    }
 }

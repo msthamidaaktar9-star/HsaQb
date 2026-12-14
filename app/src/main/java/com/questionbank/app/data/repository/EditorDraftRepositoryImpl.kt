@@ -12,6 +12,12 @@ class EditorDraftRepositoryImpl(
     private val clock: () -> Long = System::currentTimeMillis,
     private val beforeWrite: suspend () -> Unit = {},
     private val releaseDraftImages: suspend (scope: String, imageIds: Set<String>) -> Unit = { _, _ -> },
+    /**
+     * v0.2.123: false when the draft's owner (e.g. a Chapter or card) was deleted. The editor's draft writer runs in the
+     * application scope and can still have one queued write after the owner is deleted; without this check that write
+     * would recreate an orphan draft. Default true keeps every other caller unchanged.
+     */
+    private val ownerExists: suspend (scope: String, ownerId: String) -> Boolean = { _, _ -> true },
 ) : EditorDraftRepository {
     private fun key(scope: String, ownerId: String): String {
         require(scope == "type_cq" || scope == "chapter_cq") { "Unknown editor scope" }
@@ -29,7 +35,14 @@ class EditorDraftRepositoryImpl(
             val oldImages = imageIds(dao.metadata(draftKey))
             beforeWrite()
             dao.putMetadata(AppMetadataEntity(draftKey, draftJson, clock()))
-            oldImages - newImages
+            // Check AFTER the write: the owner delete removes the draft key in its own transaction, so either that
+            // delete runs later (and removes this row) or it already ran (and the check below removes it again).
+            if (!ownerExists(scope, ownerId)) {
+                dao.deleteMetadata(draftKey)
+                oldImages + newImages
+            } else {
+                oldImages - newImages
+            }
         }
         // Cleanup is intentionally outside the shared media lock: ImagePipeline.deleteImage acquires it itself.
         releaseDraftImages(scope, released)

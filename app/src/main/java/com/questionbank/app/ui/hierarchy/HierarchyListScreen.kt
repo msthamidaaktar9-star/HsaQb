@@ -329,7 +329,7 @@ fun HierarchyListScreen(
                             Text(DELETE_COUNTING_TEXT)
                         }
                     } else {
-                        Text(deleteConfirmText(deleteNames, counts))
+                        Text(deleteConfirmText(deleteNames, counts, viewModel.hasTopics))
                     }
                 },
                 confirmButton = {

@@ -63,8 +63,7 @@ fun RichLatexText(
     fontFamily: FontFamily? = null,
     fontWeight: FontWeight = FontWeight.Normal,
 ) {
-    val segments = remember(text) { tokenizeLatexText(text) }
-    val runs = remember(segments) { buildRenderRuns(segments) }
+    val runs = remember(text) { LatexTextCache.runsOf(text) }
     // Settings: gap above/below a display formula. Text lines inside one paragraph are not affected by it.
     val blockGap = LocalBlockGapDp.current.dp
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(blockGap)) {
@@ -138,7 +137,7 @@ private fun InlineLatexRun(
                             } else {
                                 // A line with a formula: FlowRow cannot break one item, so the text goes in word by word and breaks
                                 // between words (otherwise a whole sentence after a formula jumped to the next line).
-                                splitProseForFlow(segment.content).forEach { piece ->
+                                LatexTextCache.proseOf(segment.content).forEach { piece ->
                                     when (piece) {
                                         is ProsePiece.Words -> Text(
                                             text = piece.text,
@@ -185,16 +184,19 @@ private fun ScrollableLatexFormula(
     val cacheKey = remember(formula, fontSizeDp, displayMode, colorArgb, density.density, fontScale) {
         formulaCacheKey(formula, fontSizeDp, displayMode, colorArgb, density.density, fontScale)
     }
+    val sizeKey = remember(formula, fontSizeDp, displayMode, density.density, fontScale) {
+        formulaSizeKey(formula, fontSizeDp, displayMode, density.density, fontScale)
+    }
     var drawn by remember(cacheKey) { mutableStateOf(FormulaBitmapCache.get(cacheKey)) }
     var bitmapFailed by remember(cacheKey) { mutableStateOf(false) }
     // What the layout holds while the picture is not there: the exact size when this formula was drawn before, else an estimate.
-    val placeholder = remember(cacheKey) {
-        val known = FormulaSizeIndex.get(cacheKey)
+    val placeholder = remember(sizeKey) {
+        val known = FormulaSizeIndex.get(sizeKey)
         formulaPlaceholder(known?.width, known?.height, density.density, formula, fontSizeDp, displayMode)
     }
     LaunchedEffect(cacheKey) {
         if (drawn == null) {
-            val result = FormulaBitmapRenderer.render(context, formula, fontSizeDp, displayMode, colorArgb, cacheKey)
+            val result = FormulaBitmapRenderer.render(context, formula, fontSizeDp, displayMode, colorArgb, cacheKey, sizeKey)
             if (result != null) {
                 // How far the real size is from what was reserved: the layout shift this formula caused (0 when exact).
                 QbPerf.eventLazy("formula_shift", null) {
@@ -217,7 +219,7 @@ private fun ScrollableLatexFormula(
             val heightDp = with(density) { ready.bitmap.height.toDp() }
             Box(modifier.horizontalScroll(rememberScrollState())) {
                 Image(
-                    bitmap = ready.bitmap.asImageBitmap(),
+                    bitmap = remember(ready) { ready.bitmap.asImageBitmap() },
                     contentDescription = "গাণিতিক সূত্র",
                     modifier = Modifier.requiredSize(widthDp, heightDp),
                     contentScale = ContentScale.None,

@@ -100,17 +100,19 @@ fun selectAllLabel(allSelected: Boolean): String = if (allSelected) "সব ব�
 fun selectedNames(rows: List<HierarchyRow>, selected: Set<String>): List<String> = rows.filter { it.id in selected }.map { it.name }
 
 /** "২ টি বিষয়, ১৪ টি অধ্যায়, ৯০ টি টপিক, ৪৯ টি প্রশ্ন". */
-fun deleteCountsText(counts: DeleteCounts): String =
-    "${counts.subjects.toBengali()} টি বিষয়, ${counts.chapters.toBengali()} টি অধ্যায়, ${counts.topics.toBengali()} টি টপিক, ${counts.questions.toBengali()} টি প্রশ্ন"
+fun deleteCountsText(counts: DeleteCounts, hasTopics: Boolean = true): String {
+    val topics = if (hasTopics) "${counts.topics.toBengali()} টি টপিক, " else ""
+    return "${counts.subjects.toBengali()} টি বিষয়, ${counts.chapters.toBengali()} টি অধ্যায়, $topics${counts.questions.toBengali()} টি প্রশ্ন"
+}
 
 /** At most this many names are listed in the confirmation; the rest is summed up ("... আরও ৪ টি"). */
 const val DELETE_NAMES_SHOWN = 5
 
 /** Body of the confirmation dialog: the names, the numbers and the warning that only a backup brings them back. */
-fun deleteConfirmText(names: List<String>, counts: DeleteCounts): String {
+fun deleteConfirmText(names: List<String>, counts: DeleteCounts, hasTopics: Boolean = true): String {
     val shown = names.take(DELETE_NAMES_SHOWN).joinToString("\n") { "• $it" }
     val more = if (names.size > DELETE_NAMES_SHOWN) "\n… আরও ${(names.size - DELETE_NAMES_SHOWN).toBengali()} টি" else ""
-    return "$shown$more\n\n${deleteCountsText(counts)} স্থায়ীভাবে মুছে যাবে।\nএই কাজ আর ফেরানো যাবে না; শুধু ব্যাকআপ থেকে ফেরানো যাবে।"
+    return "$shown$more\n\n${deleteCountsText(counts, hasTopics)} স্থায়ীভাবে মুছে যাবে।\nএই কাজ আর ফেরানো যাবে না; শুধু ব্যাকআপ থেকে ফেরানো যাবে।"
 }
 
 const val DELETE_CONFIRM_TITLE = "মুছে ফেলবেন?"
@@ -121,5 +123,7 @@ const val DELETE_NOT_FOUND_TEXT = "বিষয়গুলো আর নেই,
 const val DELETE_COUNT_FAILED_TEXT = "গণনা করা যায়নি, কিছুই মোছা হয়নি।"
 
 /** Result notice: "২ টি বিষয় ও ভেতরের সব মুছে ফেলা হয়েছে (১৪ টি অধ্যায়, ৯০ টি টপিক, ৪৯ টি প্রশ্ন)।" */
-fun deleteDoneText(counts: DeleteCounts): String =
-    "${counts.subjects.toBengali()} টি বিষয় ও ভেতরের সব মুছে ফেলা হয়েছে (${counts.chapters.toBengali()} টি অধ্যায়, ${counts.topics.toBengali()} টি টপিক, ${counts.questions.toBengali()} টি প্রশ্ন)।"
+fun deleteDoneText(counts: DeleteCounts, hasTopics: Boolean = true): String {
+    val topics = if (hasTopics) "${counts.topics.toBengali()} টি টপিক, " else ""
+    return "${counts.subjects.toBengali()} টি বিষয় ও ভেতরের সব মুছে ফেলা হয়েছে (${counts.chapters.toBengali()} টি অধ্যায়, $topics${counts.questions.toBengali()} টি প্রশ্ন)।"
+}

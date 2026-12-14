@@ -3,10 +3,13 @@ package com.questionbank.app.data.local.dao
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.questionbank.app.data.local.FtsIdAllocator
 import com.questionbank.app.data.local.entity.BoardCatalogEntity
+import com.questionbank.app.data.local.entity.TypeCqConceptPartsEntity
+import com.questionbank.app.data.local.entity.TypeCqConceptsEntity
 import com.questionbank.app.data.local.entity.TypeCqQuestionBoardsEntity
 import com.questionbank.app.data.local.entity.TypeCqQuestionsEntity
 import com.questionbank.app.data.local.entity.TypeCqStimuliEntity
@@ -428,6 +431,9 @@ abstract class TypeCqQuestionDao {
         val deleted = deleteQuestionRowsByIds(questionIds, topicId)
         if (deleted != questionIds.size || countQuestionIds(questionIds) != 0) error("Bulk question delete read-back failed")
         stimulusIds.forEach { deleteStimulusIfUnused(it, topicId) }
+        // Concept drafts of the removed cards (a stimulus card only when the stimulus itself is gone now).
+        questionIds.forEach { deleteConceptDraft("q-$it") }
+        stimulusIds.forEach { if (countStimulus(it, topicId) == 0) deleteConceptDraft("s-$it") }
         return true
     }
 
@@ -439,7 +445,14 @@ abstract class TypeCqQuestionDao {
         val deleted = deleteQuestionsInGroup(questionIds, topicId, stimulusId)
         if (deleted != questionIds.size || countQuestionIds(questionIds) != 0) error("Question group delete read-back failed")
         if (stimulusId != null) deleteStimulusIfUnused(stimulusId, topicId)
+        // The concept rows went with the card (ON DELETE CASCADE); an unsaved concept draft of the card must go too.
+        if (stimulusId != null) deleteConceptDraft("s-$stimulusId") else questionIds.forEach { deleteConceptDraft("q-$it") }
         return true
+    }
+
+    /** Removes the unsaved concept-editor draft of one card (group key s-<stimulusId> or q-<questionId>), in the caller's transaction. */
+    open suspend fun deleteConceptDraft(groupKey: String) {
+        deleteMeta(com.questionbank.app.domain.cq.CqScopeSpec.TYPE.conceptDraftKey(groupKey))
     }
 
     @Query("SELECT COALESCE(MAX(sort_order), 0) FROM type_cq_questions WHERE stimulus_id = :stimulusId")
@@ -717,6 +730,26 @@ abstract class TypeCqQuestionDao {
     @Query("DELETE FROM app_metadata WHERE \"key\" = :key")
     abstract suspend fun deleteMeta(key: String)
 
+    // ---- concept travelling with a copied card (plan C1-গ) -------------------------------------------------
+
+    @Query("SELECT * FROM type_cq_concepts WHERE stimulus_id = :stimulusId")
+    abstract suspend fun conceptOfStimulus(stimulusId: String): TypeCqConceptsEntity?
+
+    @Query("SELECT * FROM type_cq_concepts WHERE question_id = :questionId")
+    abstract suspend fun conceptOfQuestion(questionId: String): TypeCqConceptsEntity?
+
+    @Query("SELECT * FROM type_cq_concept_parts WHERE concept_id = :conceptId ORDER BY position")
+    abstract suspend fun conceptPartsOf(conceptId: String): List<TypeCqConceptPartsEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insertCopiedConcept(row: TypeCqConceptsEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insertCopiedConceptParts(rows: List<TypeCqConceptPartsEntity>)
+
+    @Query("SELECT COUNT(*) FROM type_cq_concept_parts WHERE concept_id = :conceptId")
+    abstract suspend fun conceptPartCount(conceptId: String): Int
+
     /** Returns false (and writes nothing) when the topic no longer exists. */
     @Transaction
     open suspend fun insertGroup(
@@ -732,6 +765,7 @@ abstract class TypeCqQuestionDao {
         editorDraftKey: String? = null,
         stimulusImageRows: List<NewStimulusImageRow> = emptyList(),
         stimulusCategoryIds: List<String> = emptyList(),
+        conceptCopy: NewConceptCopy? = null,
     ): Boolean {
         if (topicId.isBlank() || countTopic(topicId) == 0) return false
         if (items.map { it.label }.distinct().size != items.size) return false
@@ -843,6 +877,17 @@ abstract class TypeCqQuestionDao {
         }
         check(questionsMatch && solutionsMatch && stimulusMatch && boardsMatch && categoriesMatch && stimulusCategoriesMatch && stimulusImagesMatch) {
             "Type_CQ insert read-back mismatch; transaction rolled back"
+        }
+        if (conceptCopy != null && conceptCopy.parts.isNotEmpty()) {
+            // The concept belongs to the card: the stimulus, or the one stand-alone question. Any failure here throws and
+            // rolls back the whole card, so a copy never exists without its concept.
+            val ownerQuestionId = if (stimulusId == null) items.singleOrNull()?.id else null
+            check(stimulusId != null || ownerQuestionId != null) { "Type_CQ concept copy needs a stimulus or one question" }
+            insertCopiedConcept(TypeCqConceptsEntity(conceptCopy.conceptId, stimulusId, ownerQuestionId, conceptCopy.categoryId, now, now))
+            insertCopiedConceptParts(conceptCopy.parts.mapIndexed { index, part ->
+                TypeCqConceptPartsEntity(part.partId, conceptCopy.conceptId, index.toLong(), part.partType, part.textContent, part.imageId, now)
+            })
+            check(conceptPartCount(conceptCopy.conceptId) == conceptCopy.parts.size) { "Type_CQ concept copy read-back mismatch; transaction rolled back" }
         }
         deleteMeta(draftKey)
         editorDraftKey?.let { deleteMeta(it) }

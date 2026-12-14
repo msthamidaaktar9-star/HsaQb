@@ -1,3 +1,97 @@
+## Latest source delivery - 0.2.158 (folder import, step ফ১-ক: separate "Type CQ" and "Chapter CQ" folders)
+
+"ফোল্ডার থেকে প্রশ্ন তৈরি" now reads `00. Create QA/Type CQ` (single import) and `00. Create QA/Chapter CQ` (Chapter import); "Multi Create" is inside `Type CQ`. Files still sitting directly in `00. Create QA` are no longer read: move them by hand (the app moves and deletes nothing; a message about this comes in part ফ১-খ). Plan: `Concept_Folder_Import_Plan_v4.txt` (the concept part of the import starts at step ফ২). Not compiled or run here (no Gradle or Kotlin compiler); the five static gates pass.
+
+## Latest source delivery - 0.2.150 (concept feature, step C5-খ revised: the Profile concept window shows a whole level)
+
+The filter is now one horizontally scrolling line, and nothing has to be chosen first: the window lists every concept of the chosen side (Chapter CQ or Type CQ) and each choice of subject, chapter, topic or category narrows it. Not compiled or run here (no Gradle); CI is the check.
+
+## Latest source delivery - 0.2.149 (concept feature, step C5-খ: the Profile concept window)
+
+C5-ক is reported green by the owner. This ZIP adds the window: Profile > "কনসেপ্ট দেখুন" opens dropdowns for the side (Chapter CQ / Type CQ), category, subject, chapter and (Type CQ) topic, and below them the same rows as the all-concepts page. The last choice is remembered while the app runs. Not compiled or run here (no Gradle); CI is the check.
+
+## Latest source delivery - 0.2.148 (concept feature, step C5-ক: rules of the Profile concept filter)
+
+C4-খ is reported fine by the owner. C5 (the Profile concept window with its filter) is split in two; this ZIP is part ক only: the pure rules of the filter (side, subject, chapter, topic, category choice; trimming of a remembered choice that no longer exists) and a small in-memory holder of the last choice. No screen, no Profile row, nothing new to see on the phone. No schema or backup change. Not compiled here; CI and instrumented tests decide. See CHANGELOG.md and Concept_Feature_Plan_v25.txt (§০ন).
+
+## Latest source delivery - 0.2.147 (concept feature, step C4-খ: the all-concepts page)
+
+C4-ক is reported fine by the owner. This ZIP adds the page itself: "সব কনসেপ্ট দেখুন" (last option of the ⋮ menu of the topic / chapter question list) opens a page with one closed row per card that has a concept (colour, "প্রশ্ন N", headings); a row opens to its heading index and parts; "সব খুলুন / সব বন্ধ করুন"; a heading scrolls to its part; "প্রশ্ন N" opens the full card. No schema or backup change. Not compiled here; CI and instrumented tests decide. See CHANGELOG.md and Concept_Feature_Plan_v24.txt (§০ধ).
+
+## Latest source delivery - 0.2.146 (concept feature, step C4-ক: data of the all-concepts page)
+
+C3-ঘ১ and C3-ঘ২ are green (owner report). The all-concepts page (C4) is split in two; this is the first part and changes no screen: the repository can now read every concept of a topic or chapter with card number, category colour, headings and parts in two queries, plus the rules for the page (numbering, which rows are open). The page itself and the menu item follow in part খ. Gradle compile, JVM and Android tests were NOT RUN here (no Gradle). ZIP: `QuestionBank_v0_2_146_Concept_C4a_All_Concepts_Data.zip` · Plan: `Concept_Feature_Plan_v23.txt` · versionCode 151.
+
+## Latest source delivery - 0.2.145 (concept feature, step C3-ঘ২: concept category management)
+
+Not compiled here; CI and instrumented tests decide. See CHANGELOG.md.
+
+## Latest source delivery - 0.2.144 (concept feature, step C3-ঘ১: category picker in the concept editor)
+
+Not compiled here; CI and instrumented tests decide. See CHANGELOG.md.
+
+## Latest source delivery - 0.2.143 (concept feature, step C3-গ-খ২: picture screen of the concept editor)
+
+Not compiled here; CI and instrumented tests decide. See CHANGELOG.md.
+
+## Latest source delivery - 0.2.142 (concept feature, step C3-গ-খ১: picture logic of the concept editor)
+
+C3-গ-ক is green (owner report). The picture work of the editor screen is split in two; this is the first part and changes no screen: the editor ViewModel can store a picked picture, add or replace a picture box, and cleans up the pictures it no longer holds (never one still used by a saved concept or a draft). Each editor route is wired to its own scope's image import. The picture buttons stay grey until the next part. Gradle compile, JVM and Android tests were NOT RUN here (no Gradle). ZIP: `QuestionBank_v0_2_142_Concept_C3g_B1_Picture_Logic.zip` · Plan: `Concept_Feature_Plan_v19.txt` · versionCode 147.
+
+## Latest source delivery - 0.2.141 (concept feature, step C3-গ-ক: picture safety of concept drafts)
+
+C3-খ is green (owner report). C3-গ (pictures) is split in two; this is the first part and changes no screen: a picture held only by an unsaved concept draft now counts as used and is not deleted, pictures a draft lets go of are handed back for cleanup, and a Type CQ card delete removes the card's concept draft. Gradle compile, JVM and Android tests were NOT RUN here (no Gradle). ZIP: `QuestionBank_v0_2_141_Concept_C3g_A_Draft_Picture_Safety.zip` · Plan: `Concept_Feature_Plan_v18.txt` · versionCode 146.
+
+## Latest source delivery - 0.2.140 (test fix: 3 flaky instrumented tests of the concept editor screen)
+
+CI is green; 3 of 423 instrumented tests failed on a timeout. The test ViewModel now runs on the Main dispatcher like in the app and reports its state on a timeout. Main code unchanged. NOT RUN here. ZIP: `QuestionBank_v0_2_140_Concept_C3b_Editor_Screen_Test_Fix.zip` · Plan: `Concept_Feature_Plan_v17.txt` · versionCode 145.
+
+## Latest source delivery - 0.2.139 (fix: androidTest compile error of 0.2.138)
+
+One wrong import in `ConceptEditorScreenTest` (`onAllNodes` is not a top-level function) failed both CI workflows; removed, and the static gate now catches it. Main code unchanged. NOT RUN here. ZIP: `QuestionBank_v0_2_139_Concept_C3b_Editor_Screen_Fix.zip` · Plan: `Concept_Feature_Plan_v16.txt` · versionCode 144.
+
+## Latest source delivery - 0.2.138 (concept feature, step C3-খ reviewed; CI gate and test counts)
+
+The C3-খ ZIP (0.2.137) was checked against the plan and found correct by reading; the app code is unchanged. CI got a new static gate for the concept editor wiring (the two scopes must never mix), a test-count summary in both workflows, and a 60-minute timeout on the build job. Gradle compile, JVM tests and Android tests were NOT RUN here (no Gradle or Kotlin compiler). ZIP: `QuestionBank_v0_2_138_Concept_C3b_Editor_Screen_Reviewed.zip` · Plan: `Concept_Feature_Plan_v15.txt` · versionCode 143.
+
+## Latest source delivery - 0.2.137 (concept feature, step C3-খ: the concept editor screen)
+
+The concept window's "যোগ করুন" / "এডিট" buttons now open the concept editor (Type CQ and Chapter CQ): Minimum / Full tabs, heading and body boxes, the Σ formula bar (Full, body text only), the eye (preview of what a save stores), add-box buttons (heading and body, top right and bottom row), a corner "x" on each box when there is more than one, save, and cancel with a confirmation when there are unsaved changes (the draft survives closing the app). After a save the window reads the concept again without a spinner. Picture buttons are shown grey (step C3-গ) and the category is shown but not changed here (step C3-ঘ). No schema change (Room stays 4). Gradle compile, JVM tests and Android tests were NOT RUN here (no Gradle or Kotlin compiler). ZIP: `QuestionBank_v0_2_137_Concept_C3b_Editor_Screen.zip` · Plan: `Concept_Feature_Plan_v14.txt` · versionCode 142.
+
+## Latest source delivery - 0.2.136 (concept feature, step C3-ক: concept editor core, no screen yet)
+
+Logic only, nothing new is visible: the concept editor state, the per-scope concept drafts (app_metadata, `draft:<scope>:concept:<groupKey>`) and `ConceptEditorViewModel` (open / type / draft / save / discard). The screen, pictures and category tools follow in C3-খ, C3-গ, C3-ঘ. No schema change. Gradle compile, JVM tests and Android tests were NOT RUN here (no Gradle or Kotlin compiler). ZIP: `QuestionBank_v0_2_136_Concept_C3a_Editor_Core.zip` · Plan: `Concept_Feature_Plan_v13.txt` · versionCode 141.
+
+## Latest source delivery - 0.2.134 (concept feature, step C1-গ: copy / cut carry the concept, backup test)
+
+A copied or cut card now takes its concept with it, written by the same database transaction as the card (Type CQ and Chapter CQ). New instrumented tests `ConceptCopyTest` and `BackupRestoreConceptTest`. No screen changes and no schema change. Gradle compile, JVM tests and Android tests were NOT RUN here (no Gradle or Kotlin compiler). ZIP: `QuestionBank_v0_2_134_Concept_C1c_Copy_Backup.zip` · Plan: `Concept_Feature_Plan_v11.txt` · versionCode 139.
+
+---
+
+## Latest source delivery - 0.2.133 (concept feature, step C1-খ: repository and delete rules)
+
+Concept repository for Type CQ and Chapter CQ, concept pictures in the usage count, and concept cleanup in the delete paths. No screen changes and no schema change. Gradle compile, JVM tests and Android tests were NOT RUN here (no Gradle or Kotlin compiler). ZIP: `QuestionBank_v0_2_133_Concept_C1b_Repository.zip` · Plan: `Concept_Feature_Plan_v10.txt` · versionCode 138.
+
+---
+
+## Latest Chapter CQ source delivery — 0.2.125 (verification pending)
+
+The full plan/source crosswalk found a fail-open Chapter CQ editor draft-owner guard. Canonical and legacy Chapter CQ owner formats now resolve through `ChapterCqDraftOwnerGuard`; malformed edit keys and unknown Chapter CQ owner formats fail closed. The regression test now calls the resolver directly for missing, malformed and unknown owner IDs.
+
+The audit also corrected stale historical status: shared Chapter New/Edit/Detail routes, canonical draft wiring and Global Search detail navigation are present in source, but have not been runtime-verified. The Chapter list/ViewModel remains separate; database PagingSource, atomic multi-card clipboard, full archive restore, media/cascade failure tests, performance/visual/device checks and legacy route retirement remain open.
+
+Gradle did not start because JAVA_HOME is unset and Java is not available on PATH. Build, JVM tests, Android test compilation, APK and phone checks are NOT RUN/NOT BUILT. No PASS is claimed; not release-ready.
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_125_ChapterCQ_Part2_Draft_Owner_Audit_Fix.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_26.txt` · versionCode 130.
+
+---
+
+## Chapter CQ — Part 1 audit fixes 0.2.119 (source delivery; CI/instrumented re-run pending)
+
+Part 1 (foundation / read model) was re-audited. Fixed: Chapter card fallback rating now rounds exact halves up (rule U-1; was round-half-even), and the missing `TypeCqQuestionStoreAdapter` direct contract test was added (`TypeCqQuestionStoreAdapterContractTest`). No behavior outside that rounding, no schema change (Room v3).
+
+ZIP: `QuestionBank_RenderingPerformance_v0_2_119_ChapterCQ_Part1_Audit_Fixes.zip` · Plan: `Chapter_CQ_Like_Type_CQ_Plan_v3_20.txt` · versionCode 124. **Not compiled locally; push and re-run CI + instrumented.**
+
 ## Chapter CQ — editor/backup compile fixes 0.2.118 (source delivery; CI/instrumented re-run pending)
 
 CI run #14 (commit 333cb6a, the 0.2.117 source) and the instrumented run failed in `:app:compileDebugKotlin` with 6 Kotlin errors. 0.2.118 fixes them: stray Bengali letter in `$containerLabelটি` (now `${containerLabel}টি`), missing `imageScope` parameter on `QuestionBlockCard` (added and passed from `QuestionEditorScreen`), and `Transactor.prepare` in `BackupService.migrateLegacyDatabaseCopy` (now `connection.usePrepared(...)`). No behavior or schema change (Room v3).

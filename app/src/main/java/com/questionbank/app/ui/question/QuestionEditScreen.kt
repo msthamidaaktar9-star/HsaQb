@@ -152,8 +152,12 @@ fun QuestionEditScreen(
                     DraftStatus.NONE -> "পরিবর্তন সংরক্ষণ না করা পর্যন্ত প্রশ্নটি আগের মতোই থাকে। আপনার লেখা স্বয়ংক্রিয়ভাবে ড্রাফটে রাখা হয়; অ্যাপ বন্ধ হলেও হারাবে না।"
                     DraftStatus.WAITING -> "ড্রাফটে সংরক্ষণ হচ্ছে…"
                     DraftStatus.SAVED -> "ড্রাফট সংরক্ষিত ✓ (প্রশ্নটি এখনো আগের মতোই আছে)"
+                    DraftStatus.FAILED -> "ড্রাফট সংরক্ষণ ব্যর্থ হয়েছে। লেখা হারানোর ঝুঁকি আছে।"
                 }
-                Text(status, style = MaterialTheme.typography.bodySmall)
+                Text(status, style = MaterialTheme.typography.bodySmall, color = if (viewModel.draftStatus == DraftStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (viewModel.draftStatus == DraftStatus.FAILED) {
+                    TextButton(onClick = viewModel::retryDraftSave) { Text("ড্রাফট আবার সংরক্ষণ করুন") }
+                }
                 if (viewModel.restoredFromDraft) {
                     Text(
                         "আগের অসমাপ্ত সম্পাদনা ফিরিয়ে আনা হয়েছে।",
@@ -464,11 +468,11 @@ fun QuestionEditScreen(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     EdCategoryDropdown(
-                        categories = categories.map { EdCategoryOption(it.categoryId, it.name, it.isArchived != 0L) },
+                        categories = categories.map { EdCategoryOption(it.categoryId, it.name, it.isArchived != 0L, it.color) },
                         selectedIds = viewModel.categoryIdsByLabel[i],
                         enabled = !viewModel.saving,
                         onToggle = { categoryId, selected -> viewModel.changeCategory(label, categoryId, selected) },
-                        onAddCategory = viewModel::addCategory,
+                        onAddCategory = { n, c -> viewModel.addCategory(n, c) },
                         label = "দাগের ক্যাটাগরি",
                         onManageCategories = onManageCategories,
                     )
