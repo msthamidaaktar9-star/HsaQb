@@ -1,6 +1,10 @@
-## Latest source delivery - 0.2.162 (step ফ৩: concept shown in the import preview)
+## Latest source delivery - 0.2.163 (fix of the androidTest compile error of step ফ৩)
 
-Concepts are shown but not yet saved (ফ৪). Plan: `Concept_Folder_Import_Plan_v8.txt`. Not compiled or run here.
+One test call fixed; app behaviour unchanged. Plan: `Concept_Folder_Import_Plan_v9.txt`. CI and instrumented not run for this version yet.
+
+## Previous source delivery - 0.2.162 (step ফ৩: concept shown in the import preview)
+
+Concepts are shown but not yet saved (ফ৪). Plan then: v8. Not compiled or run here.
 
 ## Previous source delivery - 0.2.161 (step ফ২: "concept" in the import JSON)
 

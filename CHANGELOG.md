@@ -1,3 +1,8 @@
+## v0.2.163 (versionCode 168) - fix of the androidTest compile error of step ফ৩ (plan v9)
+
+- 0.2.162: CI run 19 and the instrumented run failed at `compileDebugAndroidTestKotlin`: `ImportConceptRowTest` called `QuestionBankTheme` without `darkTheme` and `textSize`. No instrumented test ran. JVM tests: 941, 0 failed.
+- Only that test call changed, plus the version and `AppSourceInfo`. CI and instrumented NOT RUN for this ZIP.
+
 ## v0.2.162 (versionCode 167) - concept in folder import, step ফ৩: preview (plan v8)
 
 - Owner reported 0.2.161: CI and instrumented both successful.

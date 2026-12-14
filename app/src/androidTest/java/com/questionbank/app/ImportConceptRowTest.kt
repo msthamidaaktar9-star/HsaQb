@@ -19,7 +19,7 @@ class ImportConceptRowTest {
     @get:Rule val composeRule = createComposeRule()
 
     private fun show(concept: PreviewConcept, canAdd: Boolean = true) {
-        composeRule.setContent { QuestionBankTheme { ImportConceptRow(concept, canAdd) { } } }
+        composeRule.setContent { QuestionBankTheme(darkTheme = false, textSize = 16) { ImportConceptRow(concept, canAdd) { } } }
     }
 
     @Test fun theRowOpensAndCloses() {
