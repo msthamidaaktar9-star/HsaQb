@@ -1,3 +1,18 @@
+## v0.2.161 (versionCode 166) - concept in folder import, step ফ২: parser, model, picture check (plan v7)
+
+- The JSON question may now carry `"concept"`: a list of `{"heading"}`, `{"text"}` or `{"image"}` parts. New `domain/cqimport/ConceptImportParser.kt`; `ImportQuestion.concept` (default null).
+- A concept problem is only ever a WARNING and drops the whole concept; the question is still created. Question pictures block the question as before; concept pictures are checked apart.
+- `_images_needed` and the unused-picture check know concept pictures; one concept picture name in two questions is a file warning.
+- NOT YET: no preview of the concept (ফ৩) and it is NOT SAVED (ফ৪). No screen code, schema or AI instruction change.
+- Tests: new JVM `CqImportConceptParseTest` (8). CI NOT RUN (no Gradle or Kotlin compiler here). CI result of 0.2.160 was not reported when this step was made.
+
+## v0.2.160 (versionCode 165) - fix of the one failed JVM test of step ফ১-খ (plan v6)
+
+- Owner's results for 0.2.159: instrumented successful (471 tests, 0 failures, 0 skipped); CI run 17 failed: 929 JVM tests, 1 failed (`LegacyImportNoticeTest.theMessageNamesWhatLiesThereInBengaliDigits`).
+- Cause: a wrong assertion. It expected no ASCII digit anywhere in the message, but the message names the real folder "00. Create QA". The test now requires that exact name and checks for ASCII digits only outside it.
+- No behaviour change: the only app-code edits are the version and `AppSourceInfo` (ZIP name, PLAN_TEXT = `Concept_Folder_Import_Plan_v6.txt`; v5 removed from the root).
+- CI NOT RUN for this ZIP (no Gradle or Kotlin compiler here).
+
 ## v0.2.159 (versionCode 164) - folder import, step ফ১-খ: message about old files left in "00. Create QA" (plan v5)
 
 - Previous ZIP (ফ১-ক, 0.2.158): owner reported CI and instrumented both successful (run numbers and test counts not given). So step ফ১ is complete with this ZIP.

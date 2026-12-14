@@ -1,6 +1,14 @@
-## Latest source delivery - 0.2.159 (folder import, step ফ১-খ: message about old files in "00. Create QA")
+## Latest source delivery - 0.2.161 (step ফ২: "concept" in the import JSON)
 
-If an old version of the app left `.json` files, pictures or the old "Multi Create" folder directly in `00. Create QA`, the import windows (Type CQ, Chapter CQ and Multi Create) now show a slim message asking you to move them into `Type CQ` or `Chapter CQ`. The app only looks: it moves and deletes nothing, and the message goes away after you move the files and refresh. Plan: `Concept_Folder_Import_Plan_v5.txt` (the concept part of the import starts at step ফ২). Not compiled or run here (no Gradle or Kotlin compiler); the five static gates pass.
+The importer reads and checks `concept` but does not yet show (ফ৩) or save (ফ৪) it. Plan: `Concept_Folder_Import_Plan_v7.txt`. Not compiled or run here.
+
+## Previous source delivery - 0.2.160 (fix of the one failed JVM test of step ফ১-খ)
+
+Version 0.2.159 passed the instrumented run; its CI run failed on one wrong assertion in `LegacyImportNoticeTest` (the folder name "00. Create QA" has ASCII digits). Only that test changed, plus the version. Plan then: v6. CI not run for this version yet.
+
+## Previous source delivery - 0.2.159 (folder import, step ফ১-খ: message about old files in "00. Create QA")
+
+If an old version of the app left `.json` files, pictures or the old "Multi Create" folder directly in `00. Create QA`, the import windows (Type CQ, Chapter CQ and Multi Create) now show a slim message asking you to move them into `Type CQ` or `Chapter CQ`. The app only looks: it moves and deletes nothing, and the message goes away after you move the files and refresh. Plan then: v5 (the concept part of the import starts at step ফ২). Not compiled or run here (no Gradle or Kotlin compiler); the five static gates pass.
 
 ## Earlier delivery - 0.2.158
 

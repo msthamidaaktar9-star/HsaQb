@@ -77,7 +77,10 @@ class LegacyImportNoticeTest {
         assertTrue(m.contains("২টি JSON ফাইল"))
         assertTrue(m.contains("১২টি ছবি"))
         assertTrue(m.contains("পুরোনো \"Multi Create\" ফোল্ডার"))
-        assertFalse("no ASCII digits in the message", m.any { it in '0'..'9' })
+        // The real folder name "00. Create QA" keeps its ASCII digits; every number the message itself counts must be Bengali.
+        val rootName = "\"00. Create QA\""
+        assertTrue("the root folder is named as it is on the phone", m.contains(rootName))
+        assertFalse("no ASCII digits outside the folder name", m.replace(rootName, "").any { it in '0'..'9' })
     }
 
     @Test fun onlyTheKindsThatArePresentAreNamed() {
